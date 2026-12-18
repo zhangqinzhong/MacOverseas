@@ -1,202 +1,47 @@
-<div align="center">
+# Mac外区伴侣 · 纯净版 1.2.0
 
-<img src="assets/icon.png" alt="Mac外区伴侣图标" width="96" />
+[日本語](README.ja.md) · [场景指南](docs/index.html) · [更新记录](CHANGELOG.md)
 
-# Mac外区伴侣（MacOverseas）
+macOS 13 及以上的本机检查与地区设置工具。支持 Apple 智能、ChatGPT 扩展、Apple News、国际版地图、聚焦与天气、iCloud+ 私密代理、TV 与媒体，并提供安全回退。Apple 智能和 ChatGPT 扩展需要 Apple 芯片及匹配的系统版本。实际可用性还取决于账号、网络和服务端资格。
 
-<p>
-  <b>简体中文</b> · <a href="README.ja.md">日本語</a>
-</p>
+## 使用
 
-**原生 macOS 跨区 Apple 生态体检与解锁启动台。**
+- 打开应用会读取本机系统、地区、代理和资格状态。点「本机检查」可以刷新，旧的联网结果会被清空。「待联网检测」表示尚无检测结果。
+- 「定位」提供预设地点。定位备份与 MacGPS 共用 `/var/db/mac-location-preferences-probe/`。切换之前请确认备份可用。
+- 需要排障时，先查看报告，再决定是否复制。报告可能包含机型、系统版本、账号地区、代理软件和资格状态。应用不会自动粘贴、传给网页或写入报告缓存。复制后请留意通用剪贴板和剪贴板管理器。升级不会删除旧版已有的缓存。
+- 安装包沿用 `Mac外区伴侣.app` 和 `com.chuupiaye.macoverseas`。与原版共用偏好设置，在同一路径安装会替换原版。更换应用文件不会卸载已安装的驱动或开机项。
 
-开机免密码只读体检 · 内置跨区定位与硬件区码解锁 · 原生 Liquid Glass 质感 · 支持简体中文 / 日本語  
-支持 Apple Silicon（M 系列）与 Intel 芯片 · 需 macOS 13 及以上（macOS 26+ 自动启用液态玻璃）  
-<sub>※ <b>Siri AI / Apple 智能</b>与 <b>ChatGPT 扩展</b>受苹果硬件限制仅支持 <b>Apple Silicon（M 系列）</b>，Intel 芯片无法解锁，仅支持 Apple News / 国际版地图等其余 6 项免 SIP 外区功能。</sub>
+## 网络与隐私
 
-<p>
-  <img src="https://img.shields.io/badge/macOS-13%2B%20%7C%20Liquid%20Glass%2026%2B-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
-  <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-2563EB?style=flat-square" alt="Universal 2" />
-  <img src="https://img.shields.io/badge/Version-v1.2.0-EA580C?style=flat-square" alt="Version v1.2.0" />
-  <img src="https://img.shields.io/badge/Languages-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20%7C%20%E6%97%A5%E6%9C%AC%E8%AA%9E-7C3AED?style=flat-square" alt="Languages 简体中文 | 日本語" />
-  <img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-16A34A?style=flat-square" alt="License" />
-</p>
+启动、返回应用及本机复查均不发起应用内网络检测。只有在「网络检测」中按「开始检测」才运行一次。常规检测访问下表前四行共 9 个地址。ChatGPT 单独选择，从 ChatGPT 场景进入时会预选，仍需确认开始。
 
-<p>
-  <a href="https://github.com/yushu-ing/MacOverseas/releases/download/v1.2.0/MacOverseas-1.2.0-macOS-Universal.dmg"><img src="assets/btn-download.png" alt="下载最新版本 v1.2.0 (Universal 2 DMG)" width="368" /></a>
-</p>
+| 用途 | 方法 | HTTPS 目标 |
+| --- | --- | --- |
+| Apple 识别的出口地区 | GET | `gspe1-ssl.ls.apple.com/pep/gcc` |
+| 定位服务证书、国际地图 | HEAD | `gs-loc.apple.com`、`gspe19-ssl.ls.apple.com`、`gspe21-ssl.ls.apple.com` |
+| Siri 与 PCC 中继 | HEAD | `guzzoni.apple.com`、`apple-relay.cloudflare.com`、`apple-relay.fastly-edge.com` |
+| 私密代理、模型下载 | HEAD | `mask-api.icloud.com`、`updates.cdn-apple.com` |
+| 可选的 ChatGPT 出口地区 | GET | `chatgpt.com/cdn-cgi/trace`，仅解析地区码 |
 
-[📦 全部版本 / ZIP](https://github.com/yushu-ing/MacOverseas/releases) · [💬 问题反馈](#问题反馈与交流) · [✨ 8 大解锁场景](#覆盖的-8-大外区解锁场景) · [🚀 快速上手](#怎么用) · [🛡 权限与隐私](#权限边界风险声明与网络隐私披露)
+检测使用系统代理设置和临时会话，不跟随 HTTP 重定向，不保存 Cookie 或凭据，不上传报告。Fake-IP 判断会调用系统 DNS 解析表内的 Siri、Cloudflare 中继和模型下载域名。网络服务可看到出口 IP，DNS 服务可看到查询的域名。应用不查询 IP 评分，也不额外发起绕过系统代理的直连对照请求。macOS 系统服务和用户另行打开的软件各自管理网络访问。
 
-<p>
-  <a href="https://yushu.ing"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/yushu.svg#dark" /><img
-    src="assets/studio/yushu.svg" width="24%" height="76" alt="宇数工作室 · yushu.ing" /></picture></a><a href="assets/qr-wechat.png"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/wechat.svg#dark" /><img
-    src="assets/studio/wechat.svg" width="19%" height="76" alt="公众号 · 小宇黑科技，查看二维码" /></picture></a><a href="https://space.bilibili.com/82363089"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/bilibili.svg#dark" /><img
-    src="assets/studio/bilibili.svg" width="19%" height="76" alt="B 站 · 小宇Boi" /></picture></a><a href="https://x.com/xiaoyuboi"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/x.svg#dark" /><img
-    src="assets/studio/x.svg" width="19%" height="76" alt="X · @xiaoyuboi" /></picture></a><a href="https://github.com/yushu-ing/.github/blob/main/profile/QQ.md"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/qq.svg#dark" /><img
-    src="assets/studio/qq.svg" width="19%" height="76" alt="QQ · 复制号码或加入频道" /></picture></a>
-</p>
+## 内核扩展与回退
 
-<img src="assets/preview-home.png" alt="Mac外区伴侣主界面：全部已就绪与 8 项外区能力" width="760" />
+**普通体检无需管理员权限。** 位置修改、恢复备份、资格刷新及驱动操作会请求授权。仅在需要修改国行机型区码的场景考虑 RegionSpoof。驱动在内核中把 `region-info` 和 `country-of-origin` 设为 `LL/A` 和 `USA`。安装脚本还会配置开机加载，并在发现相关 AMFI 绕过参数时尝试清理。安装与本地编译是独立操作。
 
-</div>
-
-## 问题反馈与交流
-
-使用中遇到问题、有功能建议或想交流折腾心得，**优先推荐通过 QQ 频道反馈**（方便贴图排查、响应最快），也可以通过微信公众号、X（Twitter）或直接提交 GitHub Issue 联系小宇：
-
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/qr-wechat.png" alt="微信公众号二维码" width="148" /><br />
-      <b>微信公众号</b><br />
-      <sub>扫码关注 · 教程更新与留言反馈</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/qr-qq-channel.png" alt="QQ 频道二维码：小宇黑科技" width="148" /><br />
-      <b>QQ 频道 · 优先推荐</b><br />
-      <sub>小宇黑科技 · 频道号 <code>XiaoyuBoi001</code></sub>
-    </td>
-    <td align="center" width="34%">
-      <b>在线直达渠道</b><br /><br />
-      <a href="https://x.com/xiaoyuboi"><img src="https://img.shields.io/badge/Follow-@xiaoyuboi-111827?style=for-the-badge&logo=x&logoColor=white" alt="X @xiaoyuboi" /></a><br /><br />
-      <a href="https://github.com/yushu-ing/MacOverseas/issues"><img src="https://img.shields.io/badge/GitHub-提交%20Issue-2563EB?style=for-the-badge&logo=github&logoColor=white" alt="提交 GitHub Issue" /></a><br /><br />
-      <sub>动态 / 私信交流 · Bug 与需求追踪</sub>
-    </td>
-  </tr>
-</table>
-
-> [!IMPORTANT]
-> **首次打开提示「已损坏」或「无法验证开发者」？**  
-> 本软件免费开源、采用 Ad-hoc 本地签名（未购买付费 Apple 开发者公证），被系统拦截属于正常现象；**macOS 15 起仅靠右键打开已无法放行**，按下面任一方式操作一次即可：
-> - **方式一（终端一行，最快）**：把解压后的 `Mac外区伴侣.app` 拖入「应用程序」，在终端执行：
->   ```sh
->   xattr -dr com.apple.quarantine /Applications/Mac外区伴侣.app
->   ```
-> - **方式二（系统设置）**：先双击打开一次并点「完成」，再前往 **系统设置 → 隐私与安全性** 拉到底部，点击 **「仍要打开」**（或 **「允许」**）并验证密码。
-> - **覆盖升级提示**：若启用了桌面 AI「自动 ⌘V 粘贴」，覆盖升级新版本后请在 **隐私与安全性 → 辅助功能** 重新取消并勾选一次 `Mac外区伴侣`。
-
----
-
-## 界面一览
-
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/preview-purity.png" alt="网络纯净度 6 维体检与模型 CDN 防卡 13%" width="100%" /><br />
-      <sub><b>网络纯净度 6 维体检（⌘K）</b><br />出口一致性 · 防泄漏 · 模型防卡 13%</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/preview-rollback.png" alt="安全回退与系统升级准备" width="100%" /><br />
-      <sub><b>安全回退与升级准备（⌘8）</b><br />一键恢复定位/国家码 · 卸载区码扩展</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/preview-macgps.png" alt="顶栏 MacGPS 配套联动卡片" width="100%" /><br />
-      <sub><b>配套联动 MacGPS（⌘L）</b><br />地图自由选点 · 共用同一份还原备份</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-## 覆盖的 8 大外区解锁场景
-
-不再为了开 Apple News 或国际版地图误关 SIP，也不再折腾容易搞坏 Siri 的 `wloc` 抓包证书：
-
-| 场景 | 系统门槛 | 核心做法 | 需要关 SIP？ |
-|---|---|---|---|
-| **Siri AI / Apple 智能** | **仅 Apple Silicon（Intel 不支持）** + **macOS 15.1+**（中文 / 日语界面 **15.4+**） | 国行 `CH/A` 用内置 `enableMacosAI` 伪装 `LL/A` + 内置一键海外定位 + 外区 ID + 代理 TUN/PCC | 仅国行需调 SIP（外版免） |
-| **Siri ChatGPT 扩展** | **仅 Apple Silicon（Intel 不支持）** + **macOS 15.2+** | 依赖 Apple 智能前置 + OpenAI 支持地区节点（避开香港/大陆）+ 进程走 TUN | 同上 |
-| **Apple News & News+** | macOS 13+ | 软件内置一键切美区定位与地区（保留中文/日语界面）+ 代理放行 | **无需关闭 SIP** |
-| **国际版苹果地图 & 3D** | macOS 13+ | 软件内置一键切旧金山解锁国际服、3D 建筑、街景与海外公交，去掉高德标 | **无需关闭 SIP** |
-| **聚焦搜索与国际天气** | macOS 13+ | 切换系统地区与 `countryd` 至海外 + 代理放行 `*.smoot.apple.com` | **无需关闭 SIP** |
-| **iCloud+ 私密代理** | macOS 13+ | 非云上贵州外区 iCloud+ 主账户 + 放行 `mask.icloud.com` / `*.apple-dns.net` | **无需关闭 SIP** |
-| **TV+ / 图书 / 播客 / 音乐** | macOS 13+ | 「媒体与购买项目」切外区 Apple ID（无需退主 iCloud，注意 90 天冷却） | **无需关闭 SIP** |
-| **安全回退与系统升级准备** | macOS 13+ | 升级 macOS / Beta 前一键恢复定位与国家码、清理地图缓存、卸载国行区码扩展 | **无需关闭 SIP** |
-
-> [!TIP]
-> **与 [MacGPS（Mac 位置修改）](https://github.com/chuupiAye/macgps) 互补互通**：日常外区解锁与体检用 **Mac外区伴侣** 一步到位；需要自由在地图选点、大陆/港澳台 GCJ-02 纠偏或解析高德 / Apple / Google 分享链接时，点顶栏 **「MacGPS 定位」**（`⌘L`）随时联动，两者共用 `/var/db/mac-location-preferences-probe/` 同一份原始还原备份。
-
----
-
-## 怎么用？
-
-1. 点击顶部蓝色按钮直接下载最新版 `MacOverseas-1.2.0-macOS-Universal.dmg`（或在 **[Releases 页面](https://github.com/yushu-ing/MacOverseas/releases)** 获取 `.zip` 压缩包与 SHA-256 校验文件），双击打开镜像后把 **`Mac外区伴侣.app`** 拖入「应用程序」。
-2. 按顶部提示放行打开后，应用会**免密码自动完成只读体检**：一眼看清本机区码（国行 `CH/A` / 已伪装 / 外版）、系统版本门槛、网络纯净度与 8 项外区状态。
-3. **仅解锁 Apple News / 国际版地图 / 聚焦与天气**：**无需关闭 SIP**，直接点对应图标按卡片内指引一键切海外定位即可生效。
-4. **国行 `CH/A` 解锁 Apple 智能与 ChatGPT 扩展（仅限 Apple Silicon M 系列，Intel 芯片不支持）**：点击「Apple 智能」卡片，先按内置 3 步恢复模式引导放开第三方内核扩展（`csrutil enable --without kext`，仅开一扇小窗、不关全套 SIP），再回到软件点 **「一键安装国行区码解锁」** 并前往系统设置批准重启；网络或分流规则拿不准时，随时按 `⇧⌘P` 点 **「交给 AI 全搞定」** 打包脱敏诊断交给本机 AI 助手排查。
-
----
-
-## 核心亮点
-
-- **只读体检 + 实时纯净度 + 防卡 13%**：自动识别芯片（兼容 Rosetta）、macOS 版本与 Beta、硬件区码三态、`eligibilityd`（`GREYMATTER` / `AMERICIUM`）、`countryd` 锁及旧版 `wloc` HTTPS MITM 拦截；顶栏 **「纯净度」** 胶囊（`⌘K`）从 6 大维度给出 `0～100` 评分，检测 `updates.cdn-apple.com` 是否误走慢速海外代理导致模型下载卡 13%，支持一键复制 `DOMAIN-SUFFIX,cdn-apple.com,DIRECT` 永久治本规则。
-- **中 / 日双语原生界面（顶栏一键切换 + 跟随系统）**：应用默认跟随 macOS 系统语言，顶栏内置独立 **「中/日」** 液态玻璃胶囊，**左键一点即可免重启热切 简体中文 ↔ 日本語**（右键胶囊或在 **「更多 (`…`)」/ 菜单栏「操作」** 随时切换与恢复跟随系统）；体检引擎原生区分中文与日语 Apple Intelligence 资格，并自动输出对应语言的脱敏报告与 AI 接管指令。
-- **极简启动台 + 多 AI 接管（`⇧⌘P`）**：首页 8 枚原生大图标瓷砖，已完成项自动收拢、只聚焦下一步；一键打包脱敏现状与待办，自动识别本机反重力（Antigravity）、ChatGPT、Claude、T3 Code、Cursor、DeepSeek、Kimi、MiniMax、豆包、腾讯元宝、通义千问、智谱清言等应用，支持深链填入或可选自动粘贴（绝不自动发送）。
-- **高安全边界执行引擎**：内置定位与 `enableMacosAI` 组件在编译期固化全部文件 SHA-256 指纹，提权前后双重校验并拒绝符号链接与多余文件；国行开机加载脚本加固安装至 root 专属 `/Library/Application Support/MacOverseas/` 目录，杜绝 `/usr/local/bin` 可写提权风险。
-
----
-
-## 权限边界、风险声明与网络隐私披露
-
-<details>
-<summary>点击展开：管理员改动清单、副作用说明、网络外连与隐私脱敏规则</summary>
-
-### 1. 哪些操作会申请管理员权限、改什么位置？
-
-- **日常打开与全部体检**：纯只读，**无需管理员密码**。
-- **仅当你主动点击执行并确认以下操作时**，系统密码框会明确提示「Mac外区伴侣需要管理员权限」：
-  - **一键切海外定位 / 一键恢复**：修改 `/var/db/locationd` 定位配置与 `/private/var/db/com.apple.countryd/countryCodeCache.plist`（首次修改前自动备份至 `/var/db/mac-location-preferences-probe/`，请勿手动删除）。
-  - **国行区码解锁安装 / 刷新 / 卸载**：写入或移除 `/Library/Extensions/RegionSpoof.kext`、`/Library/Application Support/MacOverseas/region-kext-load.sh` 与 `/Library/LaunchDaemons/com.local.regionkext.plist`。
-  - **旧版 Apple CDN 临时 hosts 还原**：仅清理 `/etc/hosts` 中历史遗留的加速标记行（v1.1.0 不再主动写入 `/etc/hosts`）。
-
-### 2. 风险与副作用声明
-
-- 国行 `CH/A` 解锁 Apple 智能需在恢复模式勾选「降低安全性 → 允许第三方内核扩展」并执行 `csrutil enable --without kext`，启用后 **Mac 将无法运行 iPhone / iPad 版 iOS App**；如需恢复原厂最高安全性，请在「安全回退」（`⌘8`）一键卸载扩展后，回到恢复模式「启动安全性实用工具」切回「完整安全性」并执行 `csrutil enable`。
-- 仅解锁 Apple News、国际版地图、聚焦与天气、TV+ / 媒体等场景 **全程无需关闭 SIP，零上述副作用**。
-- 跨区使用在线服务可能受 Apple 服务条款、地区政策或服务端风控调整影响；修改系统底层配置或升级 macOS / Beta 前建议先做好 **时间机器（Time Machine）备份**。本软件仅供个人学习与跨地区开发测试参考。
-
-### 3. 网络请求与隐私说明
-
-- 应用不含任何统计埋点或广告 SDK，不收集、不上传个人身份信息。
-- 体检期间会向以下外部端点发起必要只读请求：`api.github.com` / `github.com`（连通性与 Star 数检查）、Apple 公开探针域名（`ls.apple.com`、`guzzoni.apple.com`、`gs-loc.apple.com`、`apple-relay.*`、`mask-api.icloud.com`、`updates.cdn-apple.com`）、`chatgpt.com/cdn-cgi/trace`，以及 `my.ippure.com`（不可达时自动降级 `ipinfo.io`）用于评估出口纯净度。
-- 完整公网 IP 仅在内存中完成分流比对后即刻脱敏为 `a.b.*.*` 并丢弃，界面展示、脱敏报告与 AI 提示词均不包含完整真实 IP、经纬度坐标、密码或订阅链接（出口为 `CN` 时进一步隐藏 ASN 与城市信息）。
-- 使用「交给 AI 全搞定」时，脱敏指令会写入本机仅当前用户可读文件 `~/Library/Caches/MacOverseas/ai-handoff-latest.md`（权限 `0600`）；若主动点击网页版 AI（如 ChatGPT / Claude / Grok / Perplexity），脱敏指令会经由 URL 参数传给对应网页。
-
-</details>
-
----
+此路径涉及降低启动安全性和调整 SIP 中的内核扩展签名限制，可能影响系统稳定性和 iOS App 的运行。请先备份。卸载应用前，按需在「安全回退」中恢复位置、卸载扩展，按提示重启，再在恢复环境中手动恢复原来的安全设置。参见 [Apple 内核扩展安全说明](https://support.apple.com/zh-cn/guide/security/sec8e454101b/web)。
 
 ## 从源码构建
 
-<details>
-<summary>点击展开：本地编译、单元测试、双架构打包与 SHA-256 校验（macOS 13+）</summary>
+需要 macOS、Xcode、含 Kernel.framework 头文件的 macOS SDK 和 Python 3。在仓库根目录运行以下命令。
 
-需安装 macOS 与 Xcode Command Line Tools，在仓库根目录执行：
-
-```sh
-bash build.sh                 # 运行全量单元测试并编译 Universal 2（arm64 + x86_64）App
-bash Tools/package.sh         # 生成 Universal 2 DMG、ZIP 与 SHA-256 校验文件
+```bash
+bash build.sh
+SKIP_DMG_LAYOUT=1 bash Tools/package.sh
 ```
 
-下载 Release 安装包后可按如下命令核对完整性：
+应用和定位助手为 Universal 2，RegionSpoof 仅为 arm64e。构建从随仓库提供的源码编译驱动，校验随包助手和驱动文件的 SHA-256，无需下载预编译驱动，不执行安装或加载。产物在 `dist/` 下，采用本机临时签名（Ad-hoc），未经 Apple 公证。可在安装包目录用 `shasum -a 256 -c MacOverseas-Clean-1.2.0-SHA256.txt` 核对文件。
 
-```sh
-shasum -a 256 MacOverseas-1.2.0-macOS-Universal.dmg
-```
+## 来源与许可
 
-</details>
-
----
-
-## 致谢与开源许可
-
-- 定位、国家码与安全还原引擎：**[chuupiAye/macgps](https://github.com/chuupiAye/macgps)**（MIT License）
-- 内置国行 macOS Apple 智能区码解锁组件（`RegionSpoof.kext`、`install.sh`）：**[SkyBlue997/enableMacosAI](https://github.com/SkyBlue997/enableMacosAI)**（Apache License 2.0，完整许可证与修改声明位于 `Vendor/enableMacosAI/LICENSE`、`Vendor/enableMacosAI/NOTICE.txt` 及 App Bundle 内）
-
-本仓库原创代码采用 [MIT License](LICENSE)；内置第三方组件 `enableMacosAI` 沿用其原始 [Apache-2.0 License](Vendor/enableMacosAI/LICENSE)。
+基于 [MacOverseas](https://github.com/yushu-ing/MacOverseas/tree/65dfc3093ae634694794300283be68411e3c8a60)，遵循 [MIT 许可](LICENSE)。与 [MacGPS](https://github.com/chuupiAye/macgps) 兼容。内核扩展源码与 [SkyBlue997/enableMacosAI 的固定版本](https://github.com/SkyBlue997/enableMacosAI/tree/b4c0807803e3b4b5358e4d8ec8b82273a3213998/src) 一致，组件遵循 [Apache-2.0](Vendor/enableMacosAI/LICENSE)。安装脚本沿用 MacOverseas 的适配，详见 [NOTICE](Vendor/enableMacosAI/NOTICE.txt)。

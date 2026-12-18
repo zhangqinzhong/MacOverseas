@@ -356,7 +356,7 @@ preflight(){
   3. 选项(Options)→ 继续 → 选账户 → 输密码
   4. 顶部菜单栏 → 实用工具 → 终端(Terminal)
   5. 输入:  csrutil enable --without kext
-     (如果该系统拒绝这条命令，再用 csrutil disable；前者安全面更小)
+     (如果系统不支持此配置，请停止安装，保留现有 SIP 保护。)
   6. 输入:  reboot
 然后重新运行本脚本。
 EOS

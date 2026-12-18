@@ -17,7 +17,6 @@ func test(_ name: String, _ body: () -> Void) {
 
 func makeProbes(
     pepGcc: String? = "US",
-    pepGccDirect: String? = nil,
     mapsTile: ProbeOutcome = .ok(detail: "连通"),
     siri: ProbeOutcome = .ok(detail: "连通"),
     pccRelay: ProbeOutcome = .ok(detail: "连通"),
@@ -29,23 +28,6 @@ func makeProbes(
     appleMITMDetected: Bool = false,
     appleTLSIssuer: String? = nil,
     proxyMode: ProxyModeKind = .tunActive,
-    cleanliness: ProxyCleanlinessSnapshot = ProxyCleanlinessSnapshot(
-        status: .ok(detail: "IPPure"),
-        sourceName: "IPPure",
-        maskedIP: "45.78.*.*",
-        countryCode: "US",
-        regionName: "California",
-        cityName: "Los Angeles",
-        asn: 25820,
-        organization: "Cluster Logic Inc",
-        fraudScore: 28,
-        isResidential: false,
-        isBroadcast: true,
-        cloudflareLoc: "US",
-        cloudflareColo: "LAX",
-        cloudflareWarp: "off",
-        splitExitIPDetected: false
-    ),
     appleCDN: AppleCDNProbeSnapshot = AppleCDNProbeSnapshot(
         status: .fastDirect(edgeLabel: "金山云国内 CDN", handshakeMs: 48),
         handshakeMs: 48,
@@ -56,7 +38,6 @@ func makeProbes(
 ) -> NetworkProbeSnapshot {
     NetworkProbeSnapshot(
         pepGcc: pepGcc,
-        pepGccDirect: pepGccDirect,
         mapsTile: mapsTile,
         siri: siri,
         pccRelay: pccRelay,
@@ -68,7 +49,6 @@ func makeProbes(
         appleMITMDetected: appleMITMDetected,
         appleTLSIssuer: appleTLSIssuer,
         proxyMode: proxyMode,
-        cleanliness: cleanliness,
         appleCDN: appleCDN
     )
 }
@@ -190,19 +170,16 @@ test("Apple TLS MITM inspector drops leaf CN so forged *.apple.com MITM certs ar
     expect(!selfSignedUntrusted.detected, "untrusted self-signed leaf is not verified MITM")
 }
 
-test("TUN IPv4 classifier recognizes sing-box/FlClash 172.18-19 subnets and pepGccDirect rescues transparent gateway + local HTTP proxy") {
+test("TUN IPv4 classifier and system-proxy-only status without bypass requests") {
     expect(CompanionParsers.isLikelyProxyTUNIPv4("198.18.0.1"), "Clash/Surge 198.18 TUN detected")
     expect(CompanionParsers.isLikelyProxyTUNIPv4("172.19.0.1"), "sing-box/FlClash 172.19 TUN detected")
     expect(CompanionParsers.isLikelyProxyTUNIPv4("172.18.0.1"), "172.18 TUN detected")
     expect(!CompanionParsers.isLikelyProxyTUNIPv4("100.64.0.1"), "Tailscale CGNAT is not proxy TUN")
     expect(!CompanionParsers.isLikelyProxyTUNIPv4("192.168.31.2"), "LAN IP is not proxy TUN")
 
-    let sysOnlyCN = makeProbes(pepGcc: "US", pepGccDirect: "CN", proxyMode: .systemProxyOnly)
-    expect(!sysOnlyCN.isDaemonTrafficRouted, "systemProxyOnly with direct CN is NOT daemon-routed")
-    let sysOnlyTransparentUS = makeProbes(pepGcc: "US", pepGccDirect: "US", proxyMode: .systemProxyOnly)
-    expect(sysOnlyTransparentUS.isDaemonTrafficRouted, "systemProxyOnly with direct US proves transparent gateway/TUN routing")
-    let evNews = ScenarioEvaluator.evaluate(.appleNews, snapshot: makeSnapshot(probes: sysOnlyTransparentUS), probesLoading: false)
-    expect(evNews.readiness == .ready, "Apple News passes when transparent router routes daemons overseas")
+    let sysOnly = makeProbes(pepGcc: "US", proxyMode: .systemProxyOnly)
+    expect(!sysOnly.isDaemonTrafficRouted, "Proxy-only cannot establish system daemon routing")
+    expect(makeProbes(pepGcc: "US", proxyMode: .directOrRouter).isDaemonTrafficRouted, "overseas router")
 }
 
 test("Apple Intelligence Step 2 catches Device vs Siri language mismatch even when system language is English") {
@@ -553,85 +530,15 @@ test("Apple Model CDN probe classifier & hosts helper handle KS-CLOUD/Kunlun dom
     expect(stripped.contains("127.0.0.1 localhost") && stripped.contains("::1 localhost") && !stripped.contains("cdn-apple.com"), "hosts helper strips only marked speedup lines")
 }
 
-test("Proxy cleanliness parsers mask IPs, parse IPPure/ipinfo/trace, and score residential vs dirty/CN/MITM exits accurately") {
-    expect(CompanionParsers.maskIPAddress("45.78.76.111") == "45.78.*.*", "masks IPv4 safely")
-    expect(CompanionParsers.maskIPAddress("2606:4700:10::1") == "2606:4700:*:*", "masks IPv6 safely")
-    expect(CompanionParsers.maskIPAddress("") == nil, "empty IP -> nil")
-
-    let ipPureJSON = Data("""
-    {"ip":"45.78.76.111","asn":25820,"asOrganization":"Cluster Logic Inc","countryCode":"US","region":"California","city":"Los Angeles","fraudScore":28,"isResidential":false,"isBroadcast":true}
-    """.utf8)
-    let parsedPure = CompanionParsers.parseIPPureJSON(ipPureJSON)!
-    expect(parsedPure.countryCode == "US" && parsedPure.fraudScore == 28 && parsedPure.isResidential == false && parsedPure.isBroadcast == true && parsedPure.asn == 25820, "parses IPPure payload")
-
-    let ipInfoJSON = Data("""
-    {"ip":"1.2.3.4","country":"JP","region":"Tokyo","city":"Tokyo","org":"AS2516 KDDI CORPORATION"}
-    """.utf8)
-    let parsedInfo = CompanionParsers.parseIPInfoJSON(ipInfoJSON)!
-    expect(parsedInfo.countryCode == "JP" && parsedInfo.asn == 2516 && parsedInfo.org == "KDDI CORPORATION", "parses ipinfo fallback payload")
-
-    let trace = CompanionParsers.parseCloudflareTrace("ip=45.78.76.111\ncolo=LAX\nloc=US\nwarp=plus\n")
-    expect(trace.loc == "US" && trace.colo == "LAX" && trace.warp == "plus" && trace.ip == "45.78.76.111", "parses full Cloudflare trace fields")
-
-    // 1. Clean residential US node -> excellent (95)
-    let cleanResSnap = ProxyCleanlinessSnapshot(
-        status: .ok(detail: "IPPure"), sourceName: "IPPure", maskedIP: "73.12.*.*",
-        countryCode: "US", regionName: "California", cityName: "San Jose", asn: 7922,
-        organization: "Comcast", fraudScore: 5, isResidential: true, isBroadcast: false,
-        cloudflareLoc: "US", cloudflareColo: "SJC", cloudflareWarp: "off", splitExitIPDetected: false
-    )
-    let evExcellent = ProxyCleanlinessEvaluator.evaluate(probes: makeProbes(cleanliness: cleanResSnap))
-    expect(evExcellent.grade == .excellent && evExcellent.purityScore == 95, "clean residential US node scores 95 / excellent")
-
-    // 2. Datacenter broadcast US node (fraudScore=28) -> good (72)
-    let evGood = ProxyCleanlinessEvaluator.evaluate(probes: makeProbes())
-    expect(evGood.grade == .good && evGood.purityScore == 72, "clean datacenter US node scores 72 / good")
-
-    // 3. Dirty HK node blocked by OpenAI -> poor
-    let dirtyHK = ProxyCleanlinessSnapshot(
-        status: .ok(detail: "IPPure"), sourceName: "IPPure", maskedIP: "103.5.*.*",
-        countryCode: "HK", regionName: "Hong Kong", cityName: "Hong Kong", asn: 9999,
-        organization: "Shared Host", fraudScore: 78, isResidential: false, isBroadcast: true,
-        cloudflareLoc: "HK", cloudflareColo: "HKG", cloudflareWarp: "off", splitExitIPDetected: false
-    )
-    let evHK = ProxyCleanlinessEvaluator.evaluate(probes: makeProbes(pepGcc: "HK", chatgpt: .blocked(detail: "出口 HK"), cleanliness: dirtyHK))
-    expect(evHK.grade == .poor && (evHK.purityScore ?? 100) < 20, "dirty HK node scores poor")
-
-    // 4. "送中" (CN exit) caps score <= 35 (poor)
-    let evCN = ProxyCleanlinessEvaluator.evaluate(probes: makeProbes(pepGcc: "CN", cleanliness: cleanResSnap))
-    expect(evCN.grade == .poor && (evCN.purityScore ?? 100) <= 35, "CN exit caps cleanliness score to poor")
-
-    // 5. Active Apple MITM caps score <= 35 (poor)
-    let evMITM = ProxyCleanlinessEvaluator.evaluate(probes: makeProbes(appleMITMDetected: true, appleTLSIssuer: "Surge CA", cleanliness: cleanResSnap))
-    expect(evMITM.grade == .poor && (evMITM.purityScore ?? 100) <= 35, "Apple MITM caps cleanliness score to poor")
-
-    // 6. Sanitized report never exposes raw IP
-    let reportText = CompanionPromptGenerator.proxyCleanlinessReport(snapshot: makeSnapshot(), appVersion: "1.1.0")
-    expect(reportText.contains("45.78.*.*") && !reportText.contains("45.78.76.111") && reportText.contains("72 分"), "sanitized cleanliness report masks IP and includes score")
-
-    // 7. Bare CN direct mode does NOT pass isDaemonTrafficRouted and redacts domestic city/ISP/ASN in copied reports
-    let cnDirectClean = ProxyCleanlinessSnapshot(
-        status: .ok(detail: "IPPure"), sourceName: "IPPure", maskedIP: "114.242.*.*",
-        countryCode: "CN", regionName: "Beijing", cityName: "Beijing", asn: 4808,
-        organization: "China Unicom", fraudScore: 10, isResidential: true, isBroadcast: false,
-        cloudflareLoc: "CN", cloudflareColo: "HKG", cloudflareWarp: "off", splitExitIPDetected: false
-    )
-    let cnDirectProbes = makeProbes(pepGcc: "CN", proxyMode: .directOrRouter, cleanliness: cnDirectClean)
-    expect(!cnDirectProbes.isDaemonTrafficRouted, "bare China direct mode must NOT be treated as daemon-routed")
-    let offlineDirectProbes = makeProbes(pepGcc: nil, proxyMode: .directOrRouter, cleanliness: .empty)
-    expect(!offlineDirectProbes.isDaemonTrafficRouted, "offline direct mode must NOT be treated as daemon-routed")
-    let splitDirectProbes = makeProbes(pepGcc: "CN", proxyMode: .directOrRouter)
-    expect(!splitDirectProbes.isDaemonTrafficRouted, "split routing (Apple pep/gcc=CN even if CF=US) must NOT pass daemon-routed")
-    let routerUSProbes = makeProbes(pepGcc: "US", proxyMode: .directOrRouter)
-    expect(routerUSProbes.isDaemonTrafficRouted, "transparent router exiting US IS daemon-routed")
-
-    let cnSnap = makeSnapshot(probes: cnDirectProbes)
-    let cnCleanReport = CompanionPromptGenerator.proxyCleanlinessReport(snapshot: cnSnap, appVersion: "1.1.0")
-    expect(!cnCleanReport.contains("Beijing") && !cnCleanReport.contains("China Unicom") && !cnCleanReport.contains("AS4808") && !cnCleanReport.contains("114.242"), "CN direct cleanliness report redacts domestic city/ISP/ASN/IP")
-    let cnDiagReport = CompanionPromptGenerator.diagnosticReport(snapshot: cnSnap, appVersion: "1.1.0")
-    expect(!cnDiagReport.contains("AS4808"), "CN direct diagnostic report omits domestic ASN")
+test("Offline status and minimal trace parser never infer a region from ordinary web pages") {
+    expect(!NetworkProbeSnapshot.empty.wasTested, "no network result on startup")
+    expect(makeProbes(siri: .timeout).wasTested, "timeouts are distinct from not running")
+    expect(CompanionParsers.parseCloudflareTraceLocation("ip=203.0.113.5\nloc=JP\n") == "JP", "only parse region")
+    for (code, body) in [(200,"<html>login</html>"),(301,"loc=US"),(500,"loc=US"),(200,"loc=US&ip=203.0.113.5")] {
+        expect(!CompanionParsers.classifyChatGPTTrace(statusCode:code,body:body).isOK,"unverified trace")
+    }
+    expect(!makeProbes(pepGcc:nil,proxyMode:.directOrRouter).isDaemonTrafficRouted,"no evidence for routing")
 }
-
 test("Pre-release P0/P1 regressions: OS version/Beta parsers, AMFI=0/0x80, duplicate headers, slow direct CDN, GREYMATTER==2 gate") {
     // 1. OS version & Beta detection
     let v14 = CompanionParsers.parseOSVersion(from: "Version 14.7.2 (Build 23H311)")
@@ -769,14 +676,8 @@ test("Japanese localization resolution, Apple Intelligence ja-JP detection, and 
         let ja151Ev = ScenarioEvaluator.evaluate(.appleIntelligence, snapshot: ja151Snap, probesLoading: false)
         expect(ja151Ev.steps[1].completed == false && (ja151Ev.steps[1].blockerReason?.contains("日本語") == true) && (ja151Ev.steps[1].blockerReason?.contains("15.4") == true), "macOS 15.1 flags ja-JP as requiring English or 15.4+")
 
-        let cleanJA = ProxyCleanlinessEvaluator.evaluate(probes: makeProbes())
-        expect(cleanJA.topbarLabel == "清浄度 72 · 良好" && cleanJA.headline == "良好 · 72 点", "Japanese cleanliness labels format accurately")
-
         let reportJA = CompanionPromptGenerator.diagnosticReport(snapshot: ja154Snap, appVersion: "1.1.0")
         expect(reportJA.contains("MacOverseas") && reportJA.contains("匿名化診断レポート") && reportJA.contains("AppStore=JP"), "Japanese diagnostic report keeps structured keys")
-
-        let cleanReportJA = CompanionPromptGenerator.proxyCleanlinessReport(snapshot: ja154Snap, appVersion: "1.1.0")
-        expect(cleanReportJA.contains("45.78.*.*") && !cleanReportJA.contains("45.78.76.111") && cleanReportJA.contains("良好 · 72 点"), "Japanese cleanliness report masks IP safely")
 
         let doItAllJA = CompanionPromptGenerator.aiDoItAllPrompt(snapshot: makeSnapshot(region: .chinaMainland(code: "CH/A")), focusScenario: .appleIntelligence, manualDoneIDs: [], appVersion: "1.1.0")
         expect(doItAllJA.contains("完了済み") && doItAllJA.contains("残りの未完了ステップ") && doItAllJA.contains("/var/db/mac-location-preferences-probe/"), "Japanese AI prompt includes safety guardrails")

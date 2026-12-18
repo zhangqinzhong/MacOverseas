@@ -119,13 +119,13 @@ enum ProxyClientKind: String, CaseIterable, Equatable {
         switch self {
         case .clashYAML:
             return L(
-                "不会用可直接点「让 AI 帮我改好」，或先切「全局模式」+ 开「TUN 模式」。手动改：打开 Clash Verge Rev / Mihomo Party → 订阅 → 编辑「全局扩展覆写配置」→ 务必把代码里的 PROXY 改成你订阅里真实存在的分组名（如「节点选择」），否则配置会加载失败；FlClash / ClashX 请仅复制规则行，sing-box / Hiddify / v2rayN 请直接让 AI 帮你改。",
-                ja: "設定に自信がない場合は「AI にプロキシ設定を任せる」を使うか、まず「Global」+「TUN モード」を有効にしてください。手動編集：Clash Verge Rev / Mihomo Party → サブスクリプション → グローバル拡張上書き設定（Merge）を開き、コード内の PROXY を実際の海外グループ名に必ず置き換えてください（存在しない名前だと読み込みに失敗します）。FlClash / ClashX はルール行のみをコピーし、sing-box / Hiddify / v2rayN は AI への依頼をおすすめします。"
+                "不会用可直接点「查看代理配置建议」，或先切「全局模式」+ 开「TUN 模式」。手动改：打开 Clash Verge Rev / Mihomo Party → 订阅 → 编辑「全局扩展覆写配置」→ 务必把代码里的 PROXY 改成你订阅里真实存在的分组名（如「节点选择」），否则配置会加载失败；FlClash / ClashX 请仅复制规则行，sing-box / Hiddify / v2rayN 请直接让 AI 帮你改。",
+                ja: "設定に自信がない場合は「プロキシ設定のヒント」を使うか、まず「Global」+「TUN モード」を有効にしてください。手動編集：Clash Verge Rev / Mihomo Party → サブスクリプション → グローバル拡張上書き設定（Merge）を開き、コード内の PROXY を実際の海外グループ名に必ず置き換えてください（存在しない名前だと読み込みに失敗します）。FlClash / ClashX はルール行のみをコピーし、sing-box / Hiddify / v2rayN は AI への依頼をおすすめします。"
             )
         case .clashScript:
             return L(
-                "进阶用法（仅限 Clash Verge Rev）：左侧「订阅」→ 编辑「全局扩展脚本」→ 把 PROXY 替换为真实海外分组名后粘贴保存；看不懂代码请直接点「让 AI 帮我改好」。",
-                ja: "上級者向け（Clash Verge Rev 専用）：左メニュー「サブスクリプション」→「グローバル拡張スクリプト」を開き、PROXY を実際の海外グループ名に置き換えて貼り付け・保存してください。コード編集に不安がある場合は「AI にプロキシ設定を任せる」をご利用ください。"
+                "进阶用法（仅限 Clash Verge Rev）：左侧「订阅」→ 编辑「全局扩展脚本」→ 把 PROXY 替换为真实海外分组名后粘贴保存；看不懂代码请直接点「查看代理配置建议」。",
+                ja: "上級者向け（Clash Verge Rev 専用）：左メニュー「サブスクリプション」→「グローバル拡張スクリプト」を開き、PROXY を実際の海外グループ名に置き換えて貼り付け・保存してください。コード編集に不安がある場合は「プロキシ設定のヒント」をご利用ください。"
             )
         case .surgeSGModule:
             return L(
@@ -134,8 +134,8 @@ enum ProxyClientKind: String, CaseIterable, Equatable {
             )
         case .routerTransparent:
             return L(
-                "通用规则清单：请将下面规则放到 OpenClash / PassWall / sing-box / Hiddify 规则最前面，并把 PROXY 替换为你的真实海外节点分组名，确认放行 UDP 443；不会改可直接点「让 AI 帮我改好」。",
-                ja: "汎用ルール一覧：以下のルールを OpenClash / PassWall / sing-box / Hiddify のルール先頭へ配置し、PROXY を実際の海外ノードグループ名に置き換え、UDP 443 が通過することを確認してください。手動設定が難しい場合は「AI にプロキシ設定を任せる」をご利用ください。"
+                "通用规则清单：请将下面规则放到 OpenClash / PassWall / sing-box / Hiddify 规则最前面，并把 PROXY 替换为你的真实海外节点分组名，确认放行 UDP 443；不会改可直接点「查看代理配置建议」。",
+                ja: "汎用ルール一覧：以下のルールを OpenClash / PassWall / sing-box / Hiddify のルール先頭へ配置し、PROXY を実際の海外ノードグループ名に置き換え、UDP 443 が通過することを確認してください。手動設定が難しい場合は「プロキシ設定のヒント」をご利用ください。"
             )
         }
     }
@@ -162,7 +162,7 @@ enum ProbeOutcome: Equatable {
 
     var shortText: String {
         switch self {
-        case .pending: return L("检测中", ja: "診断中")
+        case .pending: return L("未检测", ja: "未診断")
         case .ok(let d): return d.isEmpty ? L("连通", ja: "接続OK") : d
         case .blocked(let d): return d.isEmpty ? L("地区受限", ja: "地域制限") : d
         case .timeout: return L("超时", ja: "タイムアウト")
@@ -428,7 +428,6 @@ struct ScenarioCheckItem: Equatable {
 
 enum StepAction: Equatable {
     case openMacGPS(preset: String?, label: String)
-    case openURL(label: String, urlString: String)
     case openSystemSettings(label: String, urlString: String)
     case copyCommand(label: String, command: String, toast: String)
     case revealProxyRules(label: String, scenarios: [ScenarioID])
@@ -517,7 +516,7 @@ enum AppleCDNRouteStatus: Equatable {
 
     var shortText: String {
         switch self {
-        case .pending: return L("检测中", ja: "診断中")
+        case .pending: return L("未检测", ja: "未診断")
         case .fastDirect(let edge, let ms): return ms > 0 ? "\(edge) · \(ms)ms" : edge
         case .slowProxied(let edge, let ms, _): return L("误走慢速代理（\(edge) · \(ms)ms）", ja: "低速プロキシ経由（\(edge) · \(ms)ms）")
         case .failed(let detail): return detail.isEmpty ? L("检测失败", ja: "診断失敗") : detail
@@ -605,388 +604,10 @@ enum AppleCDNSpeedupHostsHelper {
     }
 }
 
-// MARK: - Proxy Cleanliness / Purity Models & Live Snapshot
-
-enum ProxyCleanlinessGrade: Equatable {
-    case pending
-    case excellent   // 80..100
-    case good        // 60..79
-    case fair        // 40..59
-    case poor        // 0..39
-    case unavailable
-
-    var label: String {
-        switch self {
-        case .pending: return L("检测中", ja: "診断中")
-        case .excellent: return L("极纯净", ja: "非常に良好")
-        case .good: return L("较纯净", ja: "良好")
-        case .fair: return L("一般", ja: "普通")
-        case .poor: return L("偏低 / 高风险", ja: "低品質 / 高リスク")
-        case .unavailable: return L("检测失败", ja: "診断失敗")
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .pending: return L("检测中", ja: "診断中")
-        case .excellent: return L("极纯净", ja: "優秀")
-        case .good: return L("较纯净", ja: "良好")
-        case .fair: return L("一般", ja: "普通")
-        case .poor: return L("高风险", ja: "危険")
-        case .unavailable: return L("待重测", ja: "要再診断")
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .pending: return "ellipsis.circle"
-        case .excellent: return "checkmark.shield.fill"
-        case .good: return "checkmark.shield"
-        case .fair: return "exclamationmark.shield.fill"
-        case .poor: return "xmark.shield.fill"
-        case .unavailable: return "shield.slash"
-        }
-    }
-}
-
-struct ProxyCleanlinessSnapshot: Equatable {
-    let status: ProbeOutcome
-    let sourceName: String?
-    /// Masked exit IP only (e.g. "45.78.*.*"). Raw full IP is NEVER retained so reports cannot leak it.
-    let maskedIP: String?
-    let countryCode: String?
-    let regionName: String?
-    let cityName: String?
-    let asn: Int?
-    let organization: String?
-    /// Risk / fraud score 0..100 from IPPure (lower is cleaner); nil if fallback source was used.
-    let fraudScore: Int?
-    let isResidential: Bool?
-    let isBroadcast: Bool?
-    let cloudflareLoc: String?
-    let cloudflareColo: String?
-    let cloudflareWarp: String?
-    let splitExitIPDetected: Bool
-
-    static let empty = ProxyCleanlinessSnapshot(
-        status: .pending,
-        sourceName: nil,
-        maskedIP: nil,
-        countryCode: nil,
-        regionName: nil,
-        cityName: nil,
-        asn: nil,
-        organization: nil,
-        fraudScore: nil,
-        isResidential: nil,
-        isBroadcast: nil,
-        cloudflareLoc: nil,
-        cloudflareColo: nil,
-        cloudflareWarp: nil,
-        splitExitIPDetected: false
-    )
-
-    var ipTypeLabel: String {
-        guard let isResidential else { return L("未知", ja: "不明") }
-        return isResidential ? L("住宅宽带 IP", ja: "住宅回線 IP") : L("机房 / 商业 IP", ja: "データセンター IP")
-    }
-
-    var ipOriginLabel: String {
-        guard let isBroadcast else { return L("未知", ja: "不明") }
-        return isBroadcast ? L("广播 IP", ja: "ブロードキャスト IP") : L("原生 IP", ja: "ネイティブ IP")
-    }
-
-    var locationSummary: String {
-        let parts = [countryCode, cityName ?? regionName].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? L("未知地区", ja: "地域不明") : parts.joined(separator: " · ")
-    }
-
-    var asnSummary: String {
-        let asnText = asn.map { "AS\($0)" }
-        let orgText = (organization?.isEmpty == false) ? organization : nil
-        return [asnText, orgText].compactMap { $0 }.joined(separator: " ")
-    }
-}
-
-struct ProxyCleanlinessMetric: Equatable {
-    let title: String
-    let value: String
-    let status: CheckItemStatus
-}
-
-struct ProxyCleanlinessReport: Equatable {
-    let grade: ProxyCleanlinessGrade
-    let purityScore: Int?
-    let headline: String
-    let subtitle: String
-    let advice: String
-    let metrics: [ProxyCleanlinessMetric]
-    let topbarLabel: String
-    let issues: [String]
-}
-
-enum ProxyCleanlinessEvaluator {
-    static func evaluate(probes: NetworkProbeSnapshot) -> ProxyCleanlinessReport {
-        let c = probes.cleanliness
-        if case .pending = c.status {
-            return ProxyCleanlinessReport(
-                grade: .pending,
-                purityScore: nil,
-                headline: L("正在检测网络纯净度…", ja: "ネットワーク清浄度を診断中…"),
-                subtitle: L("并行探测 IP 纯净度、住宅/原生属性、多出口一致性与防泄漏状态", ja: "IP 清浄度・住宅/ネイティブ判定・出口一致・リーク防止を並列診断中"),
-                advice: L("请稍等 2～3 秒，检测完成后将展示完整评分与优化建议。", ja: "2〜3秒ほどお待ちください。完了後にスコアと改善アドバイスを表示します。"),
-                metrics: [],
-                topbarLabel: L("网络体检中…", ja: "回線診断中…"),
-                issues: []
-            )
-        }
-
-        let hasAnyExitSignal = c.countryCode != nil || probes.pepGcc != nil || c.cloudflareLoc != nil
-        if !c.status.isOK && !hasAnyExitSignal {
-            return ProxyCleanlinessReport(
-                grade: .unavailable,
-                purityScore: nil,
-                headline: L("未能完成网络纯净度检测", ja: "ネットワーク清浄度を診断できませんでした"),
-                subtitle: L("IP 纯净度探针\(c.status.shortText)，请确认当前网络与代理节点连通", ja: "IP 清浄度プローブ：\(c.status.shortText)。現在の回線とプロキシ接続を確認してください"),
-                advice: L("请检查代理软件是否已连接可用海外节点，然后点击下方「重新体检」。", ja: "プロキシアプリが利用可能な海外ノードへ接続しているか確認し、下の「再診断」を押してください。"),
-                metrics: [
-                    ProxyCleanlinessMetric(title: L("纯净度接口", ja: "清浄度 API"), value: c.status.shortText, status: .fail),
-                    ProxyCleanlinessMetric(title: L("Apple 出口", ja: "Apple 出口"), value: probes.pepGcc ?? L("不可达", ja: "接続不可"), status: .fail),
-                    ProxyCleanlinessMetric(title: L("代理接管", ja: "プロキシ制御"), value: probes.proxyMode.shortLabel, status: probes.isDaemonTrafficRouted ? .pass : .fail),
-                    ProxyCleanlinessMetric(title: "Apple MITM", value: probes.appleMITMDetected ? L("检出拦截", ja: "傍受を検出") : L("无拦截", ja: "問題なし"), status: probes.appleMITMDetected ? .fail : .pass),
-                ],
-                topbarLabel: L("网络待体检", ja: "回線未診断"),
-                issues: [L("纯净度接口不可达（\(c.status.shortText)）", ja: "清浄度 API に到達できません（\(c.status.shortText)）")]
-            )
-        }
-
-        // 1. Base score from IPPure fraudScore (0..100 -> purity 100..0), or conservative fallback estimate.
-        var score: Int
-        if let fraud = c.fraudScore {
-            score = max(0, min(100, 100 - fraud))
-        } else {
-            let cc = (c.countryCode ?? probes.pepGcc ?? c.cloudflareLoc ?? "").uppercased()
-            if cc == "CN" { score = 15 }
-            else if CompanionParsers.openAIUnsupportedLocations.contains(cc) { score = 50 }
-            else { score = 75 }
-        }
-
-        var issues: [String] = []
-        var caps: [Int] = []
-
-        // 2. Exit consistency & "送中" (CN) / OpenAI unsupported check
-        let observedCountries = [c.countryCode, probes.pepGcc, c.cloudflareLoc]
-            .compactMap { $0?.uppercased() }
-            .filter { !$0.isEmpty }
-        let uniqueCountries = Set(observedCountries)
-        let hasChinaExit = uniqueCountries.contains("CN")
-        let hasUnsupportedAIExit = uniqueCountries.contains(where: { CompanionParsers.openAIUnsupportedLocations.contains($0) })
-        let countriesDiffer = uniqueCountries.count > 1
-
-        if hasChinaExit {
-            score -= 40
-            caps.append(35)
-            issues.append(L("检测到出口为 CN（疑似送中或规则漏分流）", ja: "出口国が CN です（中国本土ルートまたは振り分け漏れ）"))
-        } else if hasUnsupportedAIExit || !probes.chatgpt.isOK {
-            if case .blocked = probes.chatgpt {
-                score -= 15
-                issues.append(L("OpenAI / ChatGPT 出口受限（\(probes.chatgpt.shortText)）", ja: "OpenAI / ChatGPT の出口が制限されています（\(probes.chatgpt.shortText)）"))
-            } else if hasUnsupportedAIExit {
-                score -= 12
-                issues.append(L("节点位于 OpenAI 不支持地区（\(uniqueCountries.sorted().joined(separator: "/"))）", ja: "ノードが OpenAI 非対応地域です（\(uniqueCountries.sorted().joined(separator: "/"))）"))
-            }
-        }
-
-        if countriesDiffer && !hasChinaExit {
-            let penalty = hasUnsupportedAIExit ? 10 : 5
-            score -= penalty
-            issues.append(L("多平台出口地区不一致（IP=\(c.countryCode ?? "?") / Apple=\(probes.pepGcc ?? "?") / CF=\(c.cloudflareLoc ?? "?")）", ja: "出口地域が一致しません（IP=\(c.countryCode ?? "?") / Apple=\(probes.pepGcc ?? "?") / CF=\(c.cloudflareLoc ?? "?")）"))
-        }
-
-        // 3. Local security & leak signals
-        if probes.appleMITMDetected {
-            score -= 35
-            caps.append(35)
-            issues.append(L("检测到 Apple 域名 HTTPS MITM 解密拦截（会破坏 PCC/Siri）", ja: "Apple ドメインへの HTTPS MITM 復号を検出（PCC/Siri が動作不可になります）"))
-        }
-        if !probes.isDaemonTrafficRouted {
-            score -= 15
-            if probes.proxyMode == .directOrRouter {
-                issues.append(L("当前未检测到海外代理或旁路由接管，系统后台直连国内（请开启代理 TUN / 增强模式）", ja: "海外プロキシまたは透過ルーターを検出できず、システム通信が直接接続されています（TUN / 拡張モードを有効にしてください）"))
-            } else {
-                issues.append(L("仅开系统代理未开 TUN，系统后台流量可能直连国内", ja: "システムプロキシのみで TUN がオフのため、システムデーモンが直接接続される可能性があります"))
-            }
-        }
-        if probes.ipv6BypassRisk {
-            score -= 10
-            issues.append(L("检测到物理网卡存在公网 IPv6 但 TUN 未接管，存在 IPv6 泄漏风险", ja: "物理インターフェースにグローバル IPv6 があり TUN 未経由のため、IPv6 リークの恐れがあります"))
-        }
-        let warpOn = (c.cloudflareWarp?.lowercased() == "on" || c.cloudflareWarp?.lowercased() == "plus")
-        if warpOn {
-            score -= 5
-            issues.append(L("出口套用 Cloudflare WARP（共享出口易触发额外人机验证）", ja: "出口に Cloudflare WARP が使用されています（共有出口のため認証画面が増えることがあります）"))
-        }
-
-        for cap in caps {
-            score = min(score, cap)
-        }
-        score = max(0, min(100, score))
-
-        let grade: ProxyCleanlinessGrade
-        switch score {
-        case 80...100: grade = .excellent
-        case 60...79: grade = .good
-        case 40...59: grade = .fair
-        default: grade = .poor
-        }
-
-        // 4. Build 6 compact scannable metrics
-        let scoreDetail: String = {
-            if let fraud = c.fraudScore {
-                return L("\(score)/100（风险分 \(fraud)）", ja: "\(score)/100（リスク \(fraud)）")
-            }
-            return L("\(score)/100（基础估分）", ja: "\(score)/100（簡易推定）")
-        }()
-        let scoreStatus: CheckItemStatus = score >= 60 ? .pass : (score >= 40 ? .warning : .fail)
-
-        let ipTypeStatus: CheckItemStatus = (c.isResidential == true) ? .pass : (c.isResidential == false ? .info : .info)
-        let ipOriginStatus: CheckItemStatus = (c.isBroadcast == false) ? .pass : .info
-
-        let exitValue: String
-        let exitStatus: CheckItemStatus
-        if hasChinaExit {
-            exitValue = L("疑似送中（\(uniqueCountries.sorted().joined(separator: "/"))）", ja: "CN ルート検出（\(uniqueCountries.sorted().joined(separator: "/"))）")
-            exitStatus = .fail
-        } else if countriesDiffer {
-            let p1 = c.countryCode.map { "IP:\($0)" }
-            let p2 = probes.pepGcc.map { "Apple:\($0)" }
-            let p3 = c.cloudflareLoc.map { "AI:\($0)" }
-            exitValue = [p1, p2, p3].compactMap { $0 }.joined(separator: " ")
-            exitStatus = .warning
-        } else if let only = uniqueCountries.first {
-            exitValue = c.splitExitIPDetected
-                ? L("同国分流（\(only)）", ja: "同国内分散（\(only)）")
-                : L("完全一致（\(only)）", ja: "完全一致（\(only)）")
-            exitStatus = CompanionParsers.openAIUnsupportedLocations.contains(only) ? .warning : .pass
-        } else {
-            exitValue = L("未知", ja: "不明")
-            exitStatus = .info
-        }
-
-        let tunnelValue: String
-        let tunnelStatus: CheckItemStatus
-        if !probes.isDaemonTrafficRouted {
-            tunnelValue = probes.proxyMode == .directOrRouter
-                ? L("直连国内（未开代理）", ja: "直接接続（プロキシ未検出）")
-                : L("仅系统代理（未开 TUN）", ja: "システムプロキシのみ（TUN オフ）")
-            tunnelStatus = .fail
-        } else if probes.ipv6BypassRisk {
-            tunnelValue = L("IPv6 旁路泄漏风险", ja: "IPv6 バイパスリークの恐れ")
-            tunnelStatus = .warning
-        } else if warpOn {
-            tunnelValue = L("已接管 · 套用 WARP", ja: "経由済み · WARP 併用")
-            tunnelStatus = .warning
-        } else {
-            tunnelValue = L("\(probes.proxyMode.shortLabel) · 无泄漏", ja: "\(probes.proxyMode.shortLabel) · リークなし")
-            tunnelStatus = .pass
-        }
-
-        let aiSecValue: String
-        let aiSecStatus: CheckItemStatus
-        if probes.appleMITMDetected {
-            aiSecValue = L("检出 Apple MITM 拦截", ja: "Apple MITM 傍受を検出")
-            aiSecStatus = .fail
-        } else if !probes.chatgpt.isOK {
-            aiSecValue = L("无 MITM · ChatGPT \(probes.chatgpt.shortText)", ja: "MITM なし · ChatGPT \(probes.chatgpt.shortText)")
-            aiSecStatus = .warning
-        } else if !probes.pccRelay.isOK || !probes.siri.isOK {
-            aiSecValue = L("无 MITM · Siri/PCC 异常", ja: "MITM なし · Siri/PCC 異常")
-            aiSecStatus = .warning
-        } else {
-            aiSecValue = L("无 MITM · AI/PCC 连通", ja: "MITM なし · AI/PCC 正常")
-            aiSecStatus = .pass
-        }
-
-        let metrics: [ProxyCleanlinessMetric] = [
-            ProxyCleanlinessMetric(title: L("纯净度评分", ja: "清浄度スコア"), value: scoreDetail, status: scoreStatus),
-            ProxyCleanlinessMetric(title: L("IP 类型", ja: "IP 種別"), value: c.ipTypeLabel, status: ipTypeStatus),
-            ProxyCleanlinessMetric(title: L("原生 / 广播", ja: "ネイティブ / ブロードキャスト"), value: c.ipOriginLabel, status: ipOriginStatus),
-            ProxyCleanlinessMetric(title: L("多出口一致性", ja: "出口地域の一致"), value: exitValue, status: exitStatus),
-            ProxyCleanlinessMetric(title: L("隧道与防泄漏", ja: "トンネル・リーク防止"), value: tunnelValue, status: tunnelStatus),
-            ProxyCleanlinessMetric(title: L("加密与 AI 连通", ja: "暗号化・AI 接続"), value: aiSecValue, status: aiSecStatus),
-        ]
-
-        // 5. Subtitle & actionable advice (redact real home city/ISP/ASN on CN direct exit)
-        let subtitle: String
-        if c.countryCode == "CN" {
-            subtitle = L("CN（国内直连，已自动隐藏城市、运营商与 IP）", ja: "CN（中国本土直接接続・プライバシー保護のため都市/ISP/IP を自動マスク済み）")
-        } else {
-            var subParts: [String] = [c.locationSummary]
-            if !c.asnSummary.isEmpty { subParts.append(c.asnSummary) }
-            if let masked = c.maskedIP { subParts.append(masked) }
-            subtitle = subParts.joined(separator: " · ")
-        }
-
-        let advice: String
-        if probes.appleMITMDetected {
-            advice = L(
-                "优先关闭代理里旧版 wloc 残留的 Apple HTTPS MITM 解密，否则 Siri / PCC 必然报错。",
-                ja: "プロキシに残っている旧 wloc 由来の Apple HTTPS MITM 復号を最優先でオフにしてください。有効なままだと Siri / PCC が確実に失敗します。"
-            )
-        } else if hasChinaExit {
-            advice = L(
-                "当前出口被识别为中国大陆（CN），请把节点切换到美国 / 日本 / 新加坡，并检查规则是否把 Apple 或测速域名误设为直连。",
-                ja: "現在の出口が中国本土（CN）と判定されています。米国・日本・シンガポール等のノードへ切り替え、Apple 関連ドメインが誤って DIRECT になっていないか確認してください。"
-            )
-        } else if !probes.isDaemonTrafficRouted {
-            advice = probes.proxyMode == .directOrRouter
-                ? L(
-                    "当前未检测到海外代理或旁路由，请开启代理软件的 TUN / 增强模式并切换到美/日/新节点。",
-                    ja: "海外プロキシまたは透過ルーターを検出できません。プロキシアプリの TUN / 拡張モードを有効にし、米国・日本・シンガポール等のノードへ切り替えてください。"
-                )
-                : L(
-                    "当前仅开启 HTTP 系统代理，地图后台与 Siri/PCC 会绕过代理直连国内；请开启代理软件的 TUN / 增强模式。",
-                    ja: "現在は HTTP システムプロキシのみ有効なため、マップや Siri/PCC のデーモンが迂回してしまいます。プロキシアプリの TUN / 拡張モードを有効にしてください。"
-                )
-        } else if score < 40 {
-            advice = L(
-                "当前节点风险分偏高（共享/滥用 IP 或地区受限），易导致 ChatGPT 报不可用或频繁人机验证，建议换低风险美/日/新节点。",
-                ja: "現在のノードはリスクスコアが高いか地域制限を受けています。ChatGPT エラーや認証画面が頻発しやすいため、低リスクの米国・日本・シンガポールノードへの変更をおすすめします。"
-            )
-        } else if score < 60 {
-            advice = L(
-                "节点基本可用但纯净度一般（\(issues.first ?? "共享机房风控略高")）；如遇 AI 服务报错或频繁弹窗验证，建议切换更干净的节点。",
-                ja: "基本利用は可能ですが清浄度は標準レベルです（\(issues.first ?? "共有サーバー判定がやや高め")）。AI エラーや認証が増える場合は、よりクリーンなノードへ切り替えてください。"
-            )
-        } else if c.isResidential == false || c.isBroadcast == true {
-            advice = L(
-                "当前节点干净可用，Apple 智能 / ChatGPT / News 均可稳定运行；属机房或广播 IP，若少数网站弹验证可改选原生住宅节点。",
-                ja: "現在のノードは良好で、Apple Intelligence / ChatGPT / News とも安定動作します。データセンター／ブロードキャスト IP のため、一部サイトで認証が出る場合はネイティブ住宅回線をお試しください。"
-            )
-        } else {
-            advice = L(
-                "当前节点非常干净（低风险原生/住宅质量且出口一致、无泄漏），可放心稳定使用全套外区与 AI 服务。",
-                ja: "現在のノードは非常に良好です（低リスクのネイティブ／住宅品質・出口一致・リークなし）。海外向け Apple サービスと AI 機能を安心して利用できます。"
-            )
-        }
-
-        let topbarLabel = L("纯净度 \(score) · \(grade.shortLabel)", ja: "清浄度 \(score) · \(grade.shortLabel)")
-        return ProxyCleanlinessReport(
-            grade: grade,
-            purityScore: score,
-            headline: L("\(grade.label) · \(score) 分", ja: "\(grade.label) · \(score) 点"),
-            subtitle: subtitle,
-            advice: advice,
-            metrics: metrics,
-            topbarLabel: topbarLabel,
-            issues: issues
-        )
-    }
-}
+// MARK: - On-demand diagnostics
 
 struct NetworkProbeSnapshot: Equatable {
     let pepGcc: String?
-    let pepGccDirect: String? // Only probed when proxyMode == .systemProxyOnly
     let mapsTile: ProbeOutcome
     let siri: ProbeOutcome
     let pccRelay: ProbeOutcome
@@ -998,12 +619,10 @@ struct NetworkProbeSnapshot: Equatable {
     let appleMITMDetected: Bool
     let appleTLSIssuer: String?
     let proxyMode: ProxyModeKind
-    let cleanliness: ProxyCleanlinessSnapshot
     let appleCDN: AppleCDNProbeSnapshot
 
     init(
         pepGcc: String?,
-        pepGccDirect: String?,
         mapsTile: ProbeOutcome,
         siri: ProbeOutcome,
         pccRelay: ProbeOutcome,
@@ -1015,11 +634,9 @@ struct NetworkProbeSnapshot: Equatable {
         appleMITMDetected: Bool,
         appleTLSIssuer: String?,
         proxyMode: ProxyModeKind,
-        cleanliness: ProxyCleanlinessSnapshot = .empty,
         appleCDN: AppleCDNProbeSnapshot = .empty
     ) {
         self.pepGcc = pepGcc
-        self.pepGccDirect = pepGccDirect
         self.mapsTile = mapsTile
         self.siri = siri
         self.pccRelay = pccRelay
@@ -1031,7 +648,6 @@ struct NetworkProbeSnapshot: Equatable {
         self.appleMITMDetected = appleMITMDetected
         self.appleTLSIssuer = appleTLSIssuer
         self.proxyMode = proxyMode
-        self.cleanliness = cleanliness
         self.appleCDN = appleCDN
     }
 
@@ -1042,21 +658,23 @@ struct NetworkProbeSnapshot: Equatable {
     var chatgptReachable: Bool? { outcomeBool(chatgpt) }
     var privateRelayReachable: Bool? { outcomeBool(privateRelay) }
 
-    /// True when system daemons (geod / Siri / PCC / News) are routed outside CN:
-    /// - TUN / Enhanced mode routes system daemons directly;
-    /// - System-proxy-only passes only when a direct (non-HTTP-proxy) pep/gcc probe exits overseas (e.g. transparent router);
-    /// - Direct / router mode passes ONLY when pep/gcc or Cloudflare trace confirms an overseas exit (never on bare CN direct).
+    var wasTested: Bool { siri != .pending }
+
+    func untestedNote(for step: ScenarioStep) -> String? {
+        guard step.relatedProxySection, !wasTested || (step.id == "gpt.step1" && chatgpt == .pending) else { return nil }
+        return L("尚未联网检测，请先征得同意再联网，不要据此修改代理。", ja: "回線は未診断です。接続前に許可を求め、未診断のまま設定を変更しないでください。")
+    }
+
+    // Never bypass the user's proxy to infer routing of other processes.
     var isDaemonTrafficRouted: Bool {
         switch proxyMode {
         case .tunActive, .tunAndSystemProxy:
             return true
         case .systemProxyOnly:
-            if let direct = pepGccDirect, !direct.isEmpty, direct != "CN" { return true }
             return false
         case .directOrRouter:
             if pepGcc == "CN" { return false }
             if let pep = pepGcc, !pep.isEmpty { return true }
-            if let cf = cleanliness.cloudflareLoc, !cf.isEmpty, cf != "CN" { return true }
             return false
         }
     }
@@ -1069,21 +687,24 @@ struct NetworkProbeSnapshot: Equatable {
         }
     }
 
-    static let empty = NetworkProbeSnapshot(
-        pepGcc: nil,
-        pepGccDirect: nil,
-        mapsTile: .pending,
-        siri: .pending,
-        pccRelay: .pending,
-        chatgpt: .pending,
-        privateRelay: .pending,
-        fakeIPDetected: false,
-        ipv6BypassRisk: false,
-        customTrustedCACount: 0,
-        appleMITMDetected: false,
-        appleTLSIssuer: nil,
-        proxyMode: .directOrRouter
-    )
+    static let empty = local(proxyMode: .directOrRouter)
+
+    static func local(proxyMode: ProxyModeKind) -> NetworkProbeSnapshot {
+        NetworkProbeSnapshot(
+            pepGcc: nil,
+            mapsTile: .pending,
+            siri: .pending,
+            pccRelay: .pending,
+            chatgpt: .pending,
+            privateRelay: .pending,
+            fakeIPDetected: false,
+            ipv6BypassRisk: false,
+            customTrustedCACount: 0,
+            appleMITMDetected: false,
+            appleTLSIssuer: nil,
+            proxyMode: proxyMode
+        )
+    }
 }
 
 struct SystemEnvironmentSnapshot: Equatable {
@@ -1370,112 +991,14 @@ enum CompanionParsers {
         return .unknown(sizeBytes: data.count)
     }
 
-    static func maskIPAddress(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let v4 = trimmed.split(separator: ".")
-        if v4.count == 4, v4.allSatisfy({ Int($0).map { (0...255).contains($0) } ?? false }) {
-            return "\(v4[0]).\(v4[1]).*.*"
-        }
-        if trimmed.contains(":") {
-            let v6 = trimmed.split(separator: ":", omittingEmptySubsequences: false)
-            if v6.count >= 3 {
-                return "\(v6[0]):\(v6[1]):*:*"
-            }
+    // Only keep the country. The response may also include the public IP.
+    static func parseCloudflareTraceLocation(_ body: String) -> String? {
+        for line in body.split(whereSeparator: \.isNewline) where line.hasPrefix("loc=") {
+            let code = line.dropFirst(4).uppercased()
+            if code.utf8.count == 2 && code.utf8.allSatisfy({ (65...90).contains($0) }) { return code }
         }
         return nil
     }
-
-    static func parseCloudflareTrace(_ body: String) -> (loc: String?, colo: String?, warp: String?, ip: String?) {
-        var loc: String?
-        var colo: String?
-        var warp: String?
-        var ip: String?
-        for rawLine in body.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("loc=") {
-                let code = String(line.dropFirst(4)).uppercased()
-                if code.count == 2 && code.unicodeScalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) {
-                    loc = code
-                }
-            } else if line.hasPrefix("colo=") {
-                let val = String(line.dropFirst(5)).uppercased()
-                if !val.isEmpty { colo = val }
-            } else if line.hasPrefix("warp=") {
-                let val = String(line.dropFirst(5)).lowercased()
-                if !val.isEmpty { warp = val }
-            } else if line.hasPrefix("ip=") {
-                let val = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !val.isEmpty { ip = val }
-            }
-        }
-        return (loc, colo, warp, ip)
-    }
-
-    static func parseCloudflareTraceLocation(_ body: String) -> String? {
-        parseCloudflareTrace(body).loc
-    }
-
-    static func parseIPPureJSON(_ data: Data) -> (
-        rawIP: String?,
-        countryCode: String?,
-        region: String?,
-        city: String?,
-        asn: Int?,
-        org: String?,
-        fraudScore: Int?,
-        isResidential: Bool?,
-        isBroadcast: Bool?
-    )? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let rawIP = (obj["ip"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ccRaw = (obj["countryCode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let cc = (ccRaw?.count == 2) ? ccRaw : nil
-        let region = (obj["region"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let city = (obj["city"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let asn = (obj["asn"] as? Int) ?? (obj["asn"] as? String).flatMap(Int.init)
-        let org = (obj["asOrganization"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fraudScore: Int? = {
-            if let i = obj["fraudScore"] as? Int { return max(0, min(100, i)) }
-            if let d = obj["fraudScore"] as? Double { return max(0, min(100, Int(d.rounded()))) }
-            return nil
-        }()
-        let isResidential = obj["isResidential"] as? Bool
-        let isBroadcast = obj["isBroadcast"] as? Bool
-        guard rawIP != nil || cc != nil || fraudScore != nil else { return nil }
-        return (rawIP, cc, region, city, asn, org, fraudScore, isResidential, isBroadcast)
-    }
-
-    static func parseIPInfoJSON(_ data: Data) -> (
-        rawIP: String?,
-        countryCode: String?,
-        region: String?,
-        city: String?,
-        asn: Int?,
-        org: String?
-    )? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let rawIP = (obj["ip"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ccRaw = (obj["country"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let cc = (ccRaw?.count == 2) ? ccRaw : nil
-        let region = (obj["region"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let city = (obj["city"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var asn: Int?
-        var org: String?
-        if let rawOrg = (obj["org"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !rawOrg.isEmpty {
-            if rawOrg.uppercased().hasPrefix("AS") {
-                let parts = rawOrg.split(separator: " ", maxSplits: 1).map(String.init)
-                asn = Int(parts[0].dropFirst(2))
-                org = parts.count > 1 ? parts[1] : rawOrg
-            } else {
-                org = rawOrg
-            }
-        }
-        guard rawIP != nil || cc != nil else { return nil }
-        return (rawIP, cc, region, city, asn, org)
-    }
-
     /// Classifies `HEAD https://updates.cdn-apple.com/` into domestic fast direct vs slow overseas proxy.
     /// Uses TCP+TLS handshake latency (preferred over total HTTP RTT, because bare "/" often triggers a
     /// cache MISS back to S3 origin even on a fast 45-100ms domestic KS-CLOUD / Kunlun edge) plus CDN headers.
@@ -1606,16 +1129,14 @@ enum CompanionParsers {
         if statusCode == 403 {
             return .blocked(detail: L("HTTP 403（地区/风控受限）", ja: "HTTP 403（地域・リスク制限）"))
         }
+        guard (200...299).contains(statusCode) else { return .failed(detail: "HTTP \(statusCode)") }
         if let loc = parseCloudflareTraceLocation(body) {
             if openAIUnsupportedLocations.contains(loc) {
                 return .blocked(detail: L("出口 \(loc)（OpenAI 不支持）", ja: "出口 \(loc)（OpenAI 非対応）"))
             }
             return .ok(detail: L("出口 \(loc)", ja: "出口 \(loc)"))
         }
-        if (200...299).contains(statusCode) {
-            return .ok(detail: L("可达", ja: "接続OK"))
-        }
-        return .failed(detail: "HTTP \(statusCode)")
+        return .failed(detail: L("未能确认出口地区", ja: "出口地域を確認できません"))
     }
 
     private static func extractUID(_ value: Any?) -> Int? {
@@ -1805,19 +1326,6 @@ enum CompanionParsers {
 
 enum LocalSystemInspector {
     static let macGPSBundleID = "local.movepin.desktop"
-    static let macGPSHomeURL = "https://github.com/chuupiAye/macgps"
-    static let macGPSReleaseURL = "https://github.com/chuupiAye/macgps/releases"
-    static let enableMacosAIURL = "https://github.com/SkyBlue997/enableMacosAI"
-    static let projectHomeURL = "https://github.com/yushu-ing/MacOverseas"
-    static let projectIssuesURL = "https://github.com/yushu-ing/MacOverseas/issues"
-    static let projectNewIssueURL = "https://github.com/yushu-ing/MacOverseas/issues/new"
-    static let projectStarAPIURL = "https://api.github.com/repos/yushu-ing/MacOverseas"
-    static let webGuideURL = "https://yushu-ing.github.io/MacOverseas/"
-    static let feedbackQQChannelName = "小宇黑科技"
-    static let feedbackQQChannelID = "XiaoyuBoi001"
-    static let feedbackXProfileURL = "https://x.com/xiaoyuboi"
-    static let feedbackXHandle = "@xiaoyuboi"
-
     static func readSnapshot(probes: NetworkProbeSnapshot) -> SystemEnvironmentSnapshot {
         let model = readIOPlatformString(key: "model") ?? "Mac"
         let regionInfo = readIOPlatformString(key: "region-info")
@@ -2691,7 +2199,7 @@ enum ScenarioEvaluator {
                 completed: step1EffectiveOK,
                 primaryAction: s.amfiBypassDetected
                     ? .copyCommand(label: L("复制查看 boot-args 命令", ja: "boot-args 確認コマンドをコピー"), command: "nvram boot-args", toast: L("已复制查看 boot-args 命令", ja: "boot-args 確認コマンドをコピーしました"))
-                    : .openURL(label: L("打开 enableMacosAI 项目页", ja: "enableMacosAI プロジェクトを開く"), urlString: LocalSystemInspector.enableMacosAIURL),
+                    : .recheckNow(label: L("重新检查", ja: "再確認")),
                 secondaryActions: [
                     .recheckNow(label: L("我改好了，重新检测", ja: "設定完了・再診断")),
                 ],
@@ -2742,15 +2250,15 @@ enum ScenarioEvaluator {
                 blockerReason: step4Blocker,
                 instructions: [
                     L("打开你的代理软件，把「TUN 模式 / 增强模式」开关打开，选一个美国 / 日本等海外节点（Surge 顺便关掉「设为系统代理」；若以前用过 wloc 请关掉 Apple MITM）", ja: "プロキシアプリで「TUN / 拡張モード」を有効にし、米国・日本等の海外ノードを選択します（Surge はシステムプロキシをオフ、旧 wloc の Apple MITM も必ずオフ）"),
-                    L("如果开了 TUN 仍不通：最简单是先切「全局（Global）」模式验证；想在规则模式也生效但看不懂配置文件，直接点下方「让 AI 帮我自动配好代理」", ja: "TUN でも接続できない場合はまず「Global」で確認してください。ルールモード設定が難しい場合は下の「AI にプロキシ設定を任せる」を使えます")
+                    L("如果开了 TUN 仍不通：最简单是先切「全局（Global）」模式验证；想在规则模式也生效但看不懂配置文件，直接点下方「查看代理配置建议」", ja: "TUN でも接続できない場合はまず「Global」で確認してください。ルールモード設定が難しい場合は下の「プロキシ設定のヒント」を使えます")
                 ],
                 statusChecks: step4Checks,
                 completed: step4OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .appleIntelligence)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .appleIntelligence)
                     : .recheckNow(label: L("我已打开 TUN，重新检测", ja: "TUN をオンにした・再診断")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断")) : .copyAIProxyFix(label: L("让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を任せる"), scenario: .appleIntelligence),
+                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .appleIntelligence),
                     .refreshPCCDaemons,
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.appleIntelligence, .intlMaps]),
                 ],
@@ -2825,15 +2333,15 @@ enum ScenarioEvaluator {
                 blockerReason: step1Blocker,
                 instructions: [
                     L("在代理软件开启「TUN / 增强模式」，节点选美国 / 日本 / 新加坡（OpenAI 不支持香港与大陆）", ja: "プロキシアプリで「TUN / 拡張モード」をオンにし、米国・日本・シンガポール等を選択します（香港・中国本土は OpenAI 非対応）"),
-                    L("如果规则模式下仍受限：最省事是先切「全局（Global）」测试，或点下方「让 AI 帮我自动改好代理」把 ChatGPT 规则加上", ja: "ルールモードで制限される場合はまず「Global」でテストするか、下の「AI にプロキシ設定を任せる」で ChatGPT ルールを追加してください")
+                    L("如果规则模式下仍受限：最省事是先切「全局（Global）」测试，或点下方「查看代理配置建议」把 ChatGPT 规则加上", ja: "ルールモードで制限される場合はまず「Global」でテストするか、下の「プロキシ設定のヒント」で ChatGPT ルールを追加してください")
                 ],
                 statusChecks: checks1,
                 completed: step1OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .chatgptExtension)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .chatgptExtension)
                     : .recheckNow(label: L("我已开 TUN 并换节点，重新检测", ja: "TUN・ノード切替済み・再診断")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断")) : .copyAIProxyFix(label: L("让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を任せる"), scenario: .chatgptExtension),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .chatgptExtension),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.chatgptExtension, .appleIntelligence]),
                 ],
                 relatedProxySection: true
@@ -2945,15 +2453,15 @@ enum ScenarioEvaluator {
                 blockerReason: step2Blocker,
                 instructions: [
                     L("在代理软件打开「TUN / 增强模式」，选美国 / 英国 / 加拿大 / 澳大利亚节点（不开 TUN 时图片常加载空白）", ja: "プロキシで「TUN / 拡張モード」をオンにし、US / GB / CA / AU ノードを選択します（TUN オフ時は画像が読み込まれにくい）"),
-                    L("如果规则模式下出口仍显示 CN：先切「全局（Global）」立刻就能看；不想一直开全局，点下方「让 AI 帮我自动改好代理」", ja: "ルールモードで出口が CN のままなら一時的に Global で確認するか、下の「AI にプロキシ設定を任せる」をご利用ください")
+                    L("如果规则模式下出口仍显示 CN：先切「全局（Global）」立刻就能看；不想一直开全局，点下方「查看代理配置建议」", ja: "ルールモードで出口が CN のままなら一時的に Global で確認するか、下の「プロキシ設定のヒント」をご利用ください")
                 ],
                 statusChecks: checks2,
                 completed: step2OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .appleNews)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .appleNews)
                     : .recheckNow(label: L("我已开 TUN，重新检测", ja: "TUN をオンにした・再診断")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断")) : .copyAIProxyFix(label: L("让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を任せる"), scenario: .appleNews),
+                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .appleNews),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.appleNews, .intlMaps]),
                 ],
                 relatedProxySection: true
@@ -3034,15 +2542,15 @@ enum ScenarioEvaluator {
                 blockerReason: step1Blocker,
                 instructions: [
                     L("在代理软件打开「TUN / 增强模式」并选海外节点（不开 TUN 时苹果地图容易出现黑色网格）", ja: "プロキシで「TUN / 拡張モード」をオンにして海外ノードを選びます（TUN オフ時は黒タイルが発生しやすくなります）"),
-                    L("若规则模式下出口仍是 CN：可先切「全局（Global）」测试，或点下方「让 AI 帮我自动改好代理」把苹果地图域名加到规则里", ja: "ルールモードで出口が CN のままなら Global で確認するか、下の「AI にプロキシ設定を任せる」でマップ用ルールを追加してください")
+                    L("若规则模式下出口仍是 CN：可先切「全局（Global）」测试，或点下方「查看代理配置建议」把苹果地图域名加到规则里", ja: "ルールモードで出口が CN のままなら Global で確認するか、下の「プロキシ設定のヒント」でマップ用ルールを追加してください")
                 ],
                 statusChecks: checks1,
                 completed: step1OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .intlMaps)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .intlMaps)
                     : .recheckNow(label: L("我已开 TUN，重新检测", ja: "TUN をオンにした・再診断")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断")) : .copyAIProxyFix(label: L("让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を任せる"), scenario: .intlMaps),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .intlMaps),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.intlMaps]),
                 ],
                 relatedProxySection: true
@@ -3127,15 +2635,15 @@ enum ScenarioEvaluator {
                 blockerReason: netOK ? nil : (probesLoading ? L("正在探测连通性…", ja: "接続を診断中…") : L("请打开代理 TUN 模式并让搜索建议走海外", ja: "プロキシの TUN モードを有効にし、検索候補を海外経由にしてください")),
                 instructions: [
                     L("打开代理软件的「TUN / 增强模式」并选海外节点", ja: "プロキシアプリで「TUN / 拡張モード」をオンにし、海外ノードを選びます"),
-                    L("若规则模式下聚焦搜索仍不出现海外百科卡片，点下方「让 AI 帮我自动改好代理」即可", ja: "ルールモードで海外ナレッジカードが出ない場合は、下の「AI にプロキシ設定を任せる」をご利用ください")
+                    L("若规则模式下聚焦搜索仍不出现海外百科卡片，点下方「查看代理配置建议」即可", ja: "ルールモードで海外ナレッジカードが出ない場合は、下の「プロキシ設定のヒント」をご利用ください")
                 ],
                 statusChecks: checks2,
                 completed: netOK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .spotlightWeather)
+                    ? .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .spotlightWeather)
                     : .recheckNow(label: L("我已开 TUN，重新检测", ja: "TUN をオンにした・再診断")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断")) : .copyAIProxyFix(label: L("让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を任せる"), scenario: .spotlightWeather),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .spotlightWeather),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.spotlightWeather]),
                 ],
                 relatedProxySection: true
@@ -3205,11 +2713,11 @@ enum ScenarioEvaluator {
                     ? L("mask.icloud.com 当前不可达，可能被代理规则拦截或直连失败", ja: "mask.icloud.com に到達できません。プロキシルールで遮断されている可能性があります")
                     : (probesLoading ? L("正在探测中继连通性…", ja: "リレー接続を診断中…") : nil),
                 instructions: [
-                    L("先确认海外代理节点正常连通；若仍不通，点下方「让 AI 帮我自动改好代理」帮你在规则里放行即可", ja: "海外ノードの接続を確認し、解消しない場合は下の「AI にプロキシ設定を任せる」でリレードメインを通過させてください")
+                    L("先确认海外代理节点正常连通；若仍不通，点下方「查看代理配置建议」帮你在规则里放行即可", ja: "海外ノードの接続を確認し、解消しない場合は下の「プロキシ設定のヒント」でリレードメインを通過させてください")
                 ],
                 statusChecks: checks2,
                 completed: !probesLoading && relayOK,
-                primaryAction: .copyAIProxyFix(label: L("不会配？让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .privateRelay),
+                primaryAction: .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .privateRelay),
                 secondaryActions: [
                     .recheckNow(label: L("重新检测", ja: "再診断")),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.privateRelay]),
@@ -3283,11 +2791,11 @@ enum ScenarioEvaluator {
                     : (probesLoading ? L("正在探测网络出口…", ja: "出口を診断中…") : nil),
                 instructions: [
                     L("在代理软件切换到你外区 Apple ID 对应的地区节点（如美区选美国节点），或临时切「全局」测试", ja: "プロキシで海外 Apple Account と同じ地域のノード（日本アカウントなら日本ノード等）を選ぶか、一時的に Global で確認します"),
-                    L("想在规则模式下自动分流 TV+ / 图书 / 播客，直接点下方「让 AI 帮我自动改好代理」", ja: "ルールモードで TV+ / ブック / Podcast を自動振り分けしたい場合は、下の「AI にプロキシ設定を任せる」をご利用ください")
+                    L("想在规则模式下自动分流 TV+ / 图书 / 播客，直接点下方「查看代理配置建议」", ja: "ルールモードで TV+ / ブック / Podcast を自動振り分けしたい場合は、下の「プロキシ設定のヒント」をご利用ください")
                 ],
                 statusChecks: checks2,
                 completed: !probesLoading && pepOK,
-                primaryAction: .copyAIProxyFix(label: L("不会配？让 AI 帮我自动改好代理", ja: "AI にプロキシ設定を自動調整してもらう"), scenario: .mediaSuite),
+                primaryAction: .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント"), scenario: .mediaSuite),
                 secondaryActions: [
                     .recheckNow(label: L("重新检测", ja: "再診断")),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）"), scenarios: [.mediaSuite]),
@@ -3395,24 +2903,12 @@ enum CompanionPromptGenerator {
         let comb = s.countrydCombined.isEmpty ? "none" : s.countrydCombined.joined(separator: ",")
         let wifi = s.countrydWiFi.isEmpty ? "none" : s.countrydWiFi.joined(separator: ",")
         let geoip = s.countrydGeoIP.isEmpty ? "none" : s.countrydGeoIP.joined(separator: ",")
-        let directNote = p.pepGccDirect.map { " | Direct=\($0)" } ?? ""
-        let mitmText = p.appleMITMDetected ? "detected(\(p.appleTLSIssuer ?? "custom"))" : "clean(customCAs=\(p.customTrustedCACount))"
+        let mitmText = !p.wasTested ? "not tested" : p.appleMITMDetected ? "detected(\(p.appleTLSIssuer ?? "custom"))" : "clean(customCAs=\(p.customTrustedCACount))"
         let eligLine = CompanionParsers.classifyEligibilitySummary(s.eligibility)
         let linwoodVal = s.eligibility.effectiveLinwoodAvailability.map(String.init) ?? "unknown"
         let setter = s.eligibility.countryLocationSetter ?? "unknown"
         let storeCC = s.eligibility.effectiveAppStoreRegion ?? "unknown"
         let iCloudCC = s.eligibility.effectiveICloudRegion ?? "unknown"
-        let cleanReport = ProxyCleanlinessEvaluator.evaluate(probes: p)
-        let isCNExit = (p.pepGcc == "CN") || (p.cleanliness.countryCode == "CN")
-        let cleanSummary: String = {
-            if let sc = cleanReport.purityScore {
-                let fraudPart = p.cleanliness.fraudScore.map { " | FraudScore=\($0)" } ?? ""
-                let asnPart = (!isCNExit ? p.cleanliness.asn.map { " | ASN=AS\($0)" } : nil) ?? ""
-                let srcPart = p.cleanliness.sourceName.map { " | Source=\($0)" } ?? ""
-                return "\(sc)/100 (\(cleanReport.grade.label))\(fraudPart) | Type=\(p.cleanliness.ipTypeLabel) | Origin=\(p.cleanliness.ipOriginLabel) | Exit=\(p.cleanliness.countryCode ?? "?")(Apple=\(p.pepGcc ?? "?"), CF=\(p.cleanliness.cloudflareLoc ?? "?"))\(asnPart)\(srcPart)"
-            }
-            return cleanReport.grade.label
-        }()
         let cdnSummary = "\(p.appleCDN.status.reportCode) | ActiveUAFDownloads=\(s.appleCDNSpeedup.activeUAFDownloadCount) | TempSpeedup=\(s.appleCDNSpeedup.hostsSpeedupActive)"
         let betaTag = s.isBetaOS ? " | Beta=yes" : ""
         let header = L(
@@ -3429,104 +2925,13 @@ enum CompanionPromptGenerator {
         - Account Regions (eligibility_inputs): AppStore=\(storeCC) | iCloud=\(iCloudCC) | LocationSetter=\(setter) | linwoodAvailability=\(linwoodVal)
         - Eligibility: \(eligLine)
         - EligibilityLocks: \(s.eligibilityLockedFiles.isEmpty ? "none" : s.eligibilityLockedFiles.map(\.shortDisplay).joined(separator: ", "))
-        - Proxy: \(p.proxyMode.label) | Client=\(s.detectedProxyAppName ?? "unknown") | Fake-IP=\(p.fakeIPDetected ? "yes" : "no") | IPv6Leak=\(p.ipv6BypassRisk) | MITM=\(mitmText)
-        - Proxy Cleanliness: \(cleanSummary)
+        - Proxy: \(p.proxyMode.label) | Client=\(s.detectedProxyAppName ?? "unknown") | Fake-IP=\(!p.wasTested ? "not tested" : p.fakeIPDetected ? "yes" : "no") | IPv6Leak=\(p.wasTested ? String(p.ipv6BypassRisk) : "not tested") | MITM=\(mitmText)
         - Apple Model CDN (updates.cdn-apple.com): \(cdnSummary)
-        - Apple pep/gcc: \(p.pepGcc ?? "unavailable")\(directNote)
+        - Apple pep/gcc: \(p.pepGcc ?? (p.wasTested ? "unavailable" : "not tested"))
         - Probes: IntlMaps=\(p.mapsTile.reportCode) | Siri=\(p.siri.reportCode) | PCC=\(p.pccRelay.reportCode) | ChatGPT=\(p.chatgpt.reportCode) | PrivateRelay=\(p.privateRelay.reportCode)
         - countryd: present=\(s.countrydPresent), locked=\(s.countrydLocked), combined=\(comb), wifi=\(wifi), geoIP=\(geoip)
         - GeoServices: tileGroup=\(s.tileGroupStatus.label), DirectStore=\(s.geoServicesCountryCode ?? "cleared")
         """
-    }
-
-    static func proxyCleanlinessReport(snapshot s: SystemEnvironmentSnapshot, appVersion: String) -> String {
-        let p = s.probes
-        let c = p.cleanliness
-        let eval = ProxyCleanlinessEvaluator.evaluate(probes: p)
-        let metricLines = eval.metrics.map { "- \($0.title)：\($0.value)" }.joined(separator: "\n")
-        let cdnLine = L(
-            "- Apple 模型下载 CDN（updates.cdn-apple.com）：\(p.appleCDN.status.shortText)\(s.appleCDNSpeedup.hostsSpeedupActive ? "（本机临时提速生效中）" : "")",
-            ja: "- Apple モデル配信 CDN（updates.cdn-apple.com）：\(p.appleCDN.status.shortText)\(s.appleCDNSpeedup.hostsSpeedupActive ? "（一時 hosts 高速化が有効）" : "")"
-        )
-        let issueLines = eval.issues.isEmpty
-            ? L("- 未发现明显风控或泄漏问题", ja: "- 目立ったリスクやリークは検出されませんでした")
-            : eval.issues.map { "- \($0)" }.joined(separator: "\n")
-        return L(
-            """
-            Mac外区伴侣（MacOverseas \(appVersion)）网络纯净度脱敏体检报告（不含完整 IP、坐标或订阅链接）
-            - 综合结论：\(eval.headline)
-            - 出口概览：\(eval.subtitle)（数据来源：\(c.sourceName ?? "基础探针")）
-            \(metricLines)
-            \(cdnLine)
-
-            检测到的关注项：
-            \(issueLines)
-
-            建议：
-            \(eval.advice)
-            """,
-            ja: """
-            MacOverseas（Mac外区伴侣 \(appVersion)）ネットワーク清浄度 匿名化診断レポート（実IP・座標・購読URLは含まれません）
-            - 総合評価：\(eval.headline)
-            - 出口概要：\(eval.subtitle)（データ元：\(c.sourceName ?? "基本プローブ")）
-            \(metricLines)
-            \(cdnLine)
-
-            検出された注意点：
-            \(issueLines)
-
-            アドバイス：
-            \(eval.advice)
-            """
-        )
-    }
-
-    static func aiCleanlinessOptimizePrompt(snapshot s: SystemEnvironmentSnapshot, appVersion: String) -> String {
-        let cleanText = proxyCleanlinessReport(snapshot: s, appVersion: appVersion)
-        let clientHint = s.detectedProxyAppName ?? L(
-            "请帮我识别本机代理软件（Clash Verge / FlClash / Surge / Shadowrocket / 软路由）",
-            ja: "この Mac で動作しているプロキシアプリ（Clash Verge / FlClash / Surge / Shadowrocket / ルーター）を確認してください"
-        )
-        let cdnSlowExtra = s.probes.appleCDN.status.isSlowProxied
-            ? L(
-                "\n4. **Apple 模型下载 CDN 防卡 13%（高优）**：本机实测 `updates.cdn-apple.com` 当前为「\(s.probes.appleCDN.status.shortText)」，请务必在代理规则最顶部置顶 `DOMAIN-SUFFIX,cdn-apple.com,DIRECT`，并在 Mihomo `dns.fake-ip-filter` 追加 `+.cdn-apple.com`（只让静态下载 CDN 直连国内满速，Apple 智能资格、Siri、PCC 与 ChatGPT 仍保持走海外代理）。",
-                ja: "\n4. **Apple モデル配信 CDN の 13% 停止対策（優先）**：実測で `updates.cdn-apple.com` が「\(s.probes.appleCDN.status.shortText)」となっています。プロキシルール最上部に `DOMAIN-SUFFIX,cdn-apple.com,DIRECT` を配置し、Mihomo の `dns.fake-ip-filter` に `+.cdn-apple.com` を追加してください（静的モデル配信のみ直結にし、Apple Intelligence 資格・Siri・PCC・ChatGPT は海外プロキシのまま維持）。"
-            )
-            : ""
-        return L(
-            """
-            我刚用「Mac外区伴侣」测了当前网络出口的纯净度，想请你帮我排查并优化代理规则或线路选择，让 Apple 智能 / ChatGPT / Apple News / 外区服务更稳、更纯净（少弹人机验证、防送中、防 IPv6 泄漏）。
-
-            ## 1. 当前网络纯净度脱敏体检（不含完整 IP 与订阅链接）
-            \(cleanText)
-
-            ## 2. 本机代理环境
-            - 识别到的客户端：\(clientHint)
-            - 代理模式：\(s.probes.proxyMode.label) | Fake-IP=\(s.probes.fakeIPDetected ? "yes" : "no") | IPv6Leak=\(s.probes.ipv6BypassRisk) | Apple MITM=\(s.probes.appleMITMDetected)
-            - Apple 模型下载 CDN：\(s.probes.appleCDN.status.shortText)
-
-            ## 3. 请帮我做这几件事
-            1. 先用只读方式核查我当前代理配置与策略组（改任何配置前必须先备份并征得我同意）；
-            2. 针对上面的问题（例如：出口送中/漂移、OpenAI 不支持香港出口、仅开系统代理未开 TUN、IPv6 泄漏、旧版 wloc Apple MITM 残留等）给出最直接的修复或帮我改好分流规则；
-            3. 如果只是节点本身机房风控分高（fraudScore 高 / 广播 IP / 套 WARP），请用大白话告诉我换哪类节点（美/日/新低风险原生或家宽节点）以及如何单独把 AI 策略组分流到最干净的节点。\(cdnSlowExtra)
-            """,
-            ja: """
-            「MacOverseas」で現在のネットワーク出口の清浄度を診断しました。Apple Intelligence / ChatGPT / Apple News などの海外向け Apple サービスをより安定・快適に使うため、プロキシルールとノード選定の最適化を手伝ってください（認証画面の削減、CN ルート回避、IPv6 リーク防止）。
-
-            ## 1. 現在のネットワーク清浄度 匿名化診断（実IP・購読URLなし）
-            \(cleanText)
-
-            ## 2. この Mac のプロキシ環境
-            - 検出されたクライアント：\(clientHint)
-            - プロキシモード：\(s.probes.proxyMode.label) | Fake-IP=\(s.probes.fakeIPDetected ? "yes" : "no") | IPv6Leak=\(s.probes.ipv6BypassRisk) | Apple MITM=\(s.probes.appleMITMDetected)
-            - Apple モデル配信 CDN：\(s.probes.appleCDN.status.shortText)
-
-            ## 3. お願いしたいこと
-            1. まず読み取り専用で現在のプロキシ設定とグループ名を確認してください（設定変更前は必ずバックアップを取り、私の確認を得てください）；
-            2. 上記の課題（CN への流出・出口不一致・OpenAI 非対応の香港出口・TUN オフ・IPv6 リーク・旧 wloc の Apple MITM 残留など）に対して、最も直接的な修正手順またはルール編集を行ってください；
-            3. ノード自体のリスクスコアが高い場合（高 fraudScore・ブロードキャスト IP・WARP 併用など）は、どの種類のノード（米国・日本・シンガポールの低リスクネイティブ／住宅回線）へ切り替えるべきか分かりやすく教えてください。\(cdnSlowExtra)
-            """
-        )
     }
 
     static func aiTroubleshootingPrompt(
@@ -3539,7 +2944,7 @@ enum CompanionPromptGenerator {
         let pendingSteps = eval.steps
             .filter { $0.completed != true }
             .map { step in
-                let reason = step.blockerReason ?? L("待确认", ja: "要確認")
+                let reason = s.probes.untestedNote(for: step) ?? step.blockerReason ?? L("待确认", ja: "要確認")
                 return L("- 第 \(step.number) 步（\(step.title)）：\(reason)", ja: "- ステップ \(step.number)（\(step.title)）：\(reason)")
             }
         let issuesText = pendingSteps.isEmpty
@@ -3715,6 +3120,7 @@ enum CompanionPromptGenerator {
         let todoBlock: String = todoSteps.isEmpty
             ? L("- 所有自动检测项均已通过！如果实际使用仍异常，请直接帮我排查代理分流、账号地区或服务端限流问题。", ja: "- 自動診断はすべてパスしています！実際の利用時に問題が出る場合は、プロキシ振り分け・アカウント地域・サーバー制限を調査してください。")
             : todoSteps.map { step in
+                if let note = s.probes.untestedNote(for: step) { return "- \(step.title) · \(note)" }
                 let reason = step.blockerReason ?? L("待确认完成", ja: "要確認")
                 let how = step.instructions.joined(separator: "；")
                 return L(

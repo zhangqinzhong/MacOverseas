@@ -9,3 +9,10 @@ Modifications by MacOverseas (2026-12-16):
   directory ownership and symlink checks (and cleanup of legacy /usr/local/bin/ path).
 - Added macOS >= 15.1 version preflight check and expanded AMFI bypass detection (ignoring =0,
   detecting amfi=0x80) in install.sh.
+
+MacOverseas Clean (2026-12-18):
+- RegionSpoof.cpp, kmod_info.c and Info.plist in src/ are unmodified from
+  SkyBlue997/enableMacosAI b4c0807803e3b4b5358e4d8ec8b82273a3213998 (Apache-2.0).
+- The bundled RegionSpoof.kext is built locally from these sources. No prebuilt
+  kernel extension is copied into this edition.
+- Updated install.sh guidance to stop if a selective kext exception is unavailable.

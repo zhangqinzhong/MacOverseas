@@ -1,8 +1,36 @@
 #if LAUNCHPAD_TEST
 import AppKit
-import CoreImage
 import QuartzCore
 
+// Intercept every URLSession probe in test builds. Never hit external services.
+final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var records: [String] = []
+    static func take() -> [String] {
+        lock.lock()
+        defer { records.removeAll(); lock.unlock() }
+        return records.sorted()
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        precondition(request.httpBody == nil && request.httpBodyStream == nil && url.query == nil)
+        precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
+        precondition(request.value(forHTTPHeaderField: "Cookie") == nil)
+        Self.lock.lock()
+        Self.records.append((request.httpMethod ?? "") + " " + url.absoluteString)
+        Self.lock.unlock()
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if request.httpMethod == "GET" {
+            let fixture = url.host == "chatgpt.com" ? "ip=203.0.113.41\nloc=US\n" : "US"
+            client?.urlProtocol(self, didLoad: Data(fixture.utf8))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
 @main enum OfficialLaunchpadTests {
     static func main() throws {
         let _ = NSApplication.shared
@@ -16,20 +44,6 @@ import QuartzCore
         if CommandLine.arguments.count > 1 {
             let vendorDir = URL(fileURLWithPath: CommandLine.arguments[1])
             try BuiltInRegionSpoofRunner.verifyBundledFiles(in: vendorDir)
-        }
-        if CommandLine.arguments.count > 2 {
-            let resDir = URL(fileURLWithPath: CommandLine.arguments[2])
-            FeedbackAssetLoader.testResourceDirectory = resDir
-            let qrDetector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])!
-            let qqImg = FeedbackAssetLoader.qrImage(named: "qr-qq-channel", ext: "png")
-            let wxImg = FeedbackAssetLoader.qrImage(named: "qr-wechat-mp", ext: "jpg")
-            precondition(qqImg != nil && wxImg != nil, "feedback QR assets must load")
-            let qqCI = CIImage(contentsOf: resDir.appendingPathComponent("qr-qq-channel.png"))!
-            let wxCI = CIImage(contentsOf: resDir.appendingPathComponent("qr-wechat-mp.jpg"))!
-            let qqDecoded = (qrDetector.features(in: qqCI) as? [CIQRCodeFeature])?.compactMap(\.messageString) ?? []
-            let wxDecoded = (qrDetector.features(in: wxCI) as? [CIQRCodeFeature])?.compactMap(\.messageString) ?? []
-            precondition(qqDecoded.contains("https://pd.qq.com/s/eeh58lehor?b=5"), "QQ Channel QR must decode cleanly")
-            precondition(wxDecoded.contains("http://weixin.qq.com/r/mp/nSfK0jHEA2x8rXWx93KP"), "WeChat MP QR must decode cleanly")
         }
         if case .needsPrivacyApproval = RegionSpoofParser.classify(command: .install, exitCode: 0, rawOutput: "kext 需要你先手动批准一次\ncom.local.RegionSpoof 被阻止") {} else {
             fatalError("expected needsPrivacyApproval")
@@ -148,75 +162,9 @@ import QuartzCore
         }
         precondition(BuiltInAppleCDNSpeedupRunner.parseRestoreOutcome(exitCode: 1, rawOutput: "User canceled. (-128)") == .cancelled)
 
-        // 0b. AI Assistant catalog deduplication & deep-link prompt prefill tests
-        let fakeInstalled: Set<String> = [
-            "/Applications/Antigravity.app",
-            "/Applications/ChatGPT.app",
-            "/Applications/Claude.app",
-        ]
-        let discovered = AIAssistantCatalog.discoverDesktopTargets(
-            fileExists: { fakeInstalled.contains($0) },
-            bundleLocator: { bid in
-                // Simulate unified ChatGPT.app carrying com.openai.codex bundle ID!
-                if bid == "com.openai.codex" { return URL(fileURLWithPath: "/Applications/ChatGPT.app") }
-                return nil
-            },
-            schemesReader: { url in
-                switch url.lastPathComponent {
-                case "Antigravity.app": return ["antigravity"]
-                case "ChatGPT.app": return ["codex"]
-                case "Claude.app": return ["claude"]
-                default: return []
-                }
-            }
-        )
-        // ChatGPT and Codex MUST deduplicate to a single ChatGPT entry!
-        precondition(discovered.map(\.id) == [.antigravity, .chatgptDesktop, .claudeDesktop], "dedup failed: \(discovered.map(\.id))")
-        precondition(discovered[0].supportsAutoPrefill && !discovered[1].supportsAutoPrefill && discovered[2].supportsAutoPrefill)
-
-        // Distinct Codex.app path SHOULD still appear alongside ChatGPT.app
-        let distinctInstalled = fakeInstalled.union(["/Applications/Codex.app"])
-        let discoveredDistinct = AIAssistantCatalog.discoverDesktopTargets(
-            fileExists: { distinctInstalled.contains($0) },
-            bundleLocator: { _ in nil },
-            schemesReader: { _ in ["codex"] }
-        )
-        precondition(discoveredDistinct.contains(where: { $0.id == .chatgptDesktop }) && discoveredDistinct.contains(where: { $0.id == .codexDesktop }))
-
-        // Verify strict RFC-3986 encoding (&, +, =, #, Chinese) and deep link routes
-        let trickyPrompt = "iCloud+ & Apple TV+ #1 a=b\n中文测试"
-        let agyURL = AIHandoffPayloadBuilder.buildLaunchURL(for: discovered[0], fullPrompt: trickyPrompt, compactPrompt: trickyPrompt, cachedPromptPath: nil)!
-        precondition(agyURL.absoluteString.hasPrefix("antigravity://chat?prompt="))
-        precondition(!agyURL.absoluteString.contains("&") && !agyURL.absoluteString.contains("#") && !agyURL.absoluteString.contains("+"))
-
-        // ChatGPT desktop does not support official prompt deep link, so buildLaunchURL returns nil (opens .app + clipboard/auto-paste)
-        precondition(AIHandoffPayloadBuilder.buildLaunchURL(for: discovered[1], fullPrompt: trickyPrompt, compactPrompt: trickyPrompt, cachedPromptPath: nil) == nil)
-
-        let claudeDesktopURL = AIHandoffPayloadBuilder.buildLaunchURL(for: discovered[2], fullPrompt: trickyPrompt, compactPrompt: trickyPrompt, cachedPromptPath: nil)!
-        precondition(claudeDesktopURL.absoluteString.hasPrefix("claude://claude.ai/new?q="))
-
-        let geminiWeb = AIAssistantCatalog.resolveTarget(id: .geminiWeb)!
-        precondition(!geminiWeb.supportsAutoPrefill)
-        precondition(AIHandoffPayloadBuilder.buildLaunchURL(for: geminiWeb, fullPrompt: trickyPrompt, compactPrompt: trickyPrompt, cachedPromptPath: nil)?.absoluteString == "https://gemini.google.com/app")
-        precondition(AIAssistantCatalog.resolveTarget(id: .minimaxWeb)?.webBaseURL?.absoluteString == "https://chat.minimax.io/")
-        precondition(AIAssistantCatalog.resolveTarget(id: .kimiWeb)?.webBaseURL?.absoluteString == "https://www.kimi.com/")
-        precondition(AIAssistantCatalog.resolveTarget(id: .deepseekWeb)?.webBaseURL?.absoluteString == "https://chat.deepseek.com/")
-        precondition(AIAssistantCatalog.resolveTarget(id: .yuanbaoWeb)?.webBaseURL?.absoluteString == "https://yuanbao.tencent.com/")
-        precondition(AIAssistantCatalog.resolveTarget(id: .qwenWeb)?.webBaseURL?.absoluteString == "https://chat.qwen.ai/")
-
-        let chatgptWeb = AIAssistantCatalog.resolveTarget(id: .chatgptWeb)!
-        precondition(chatgptWeb.supportsAutoPrefill)
-        let hugePrompt = String(repeating: "测试Mac外区功能与代理规则配置", count: 400)
-        let compactSample = "简短待办：请帮我修 Apple News"
-        let cappedWebURL = AIHandoffPayloadBuilder.buildLaunchURL(for: chatgptWeb, fullPrompt: hugePrompt, compactPrompt: compactSample, cachedPromptPath: "/tmp/ai-handoff-latest.md")!
-        precondition(cappedWebURL.absoluteString.count <= AIHandoffPayloadBuilder.maxEncodedURLLength)
-        precondition(cappedWebURL.absoluteString.hasPrefix("https://chatgpt.com/?q="))
-
-        let cappedLocalURL = AIHandoffPayloadBuilder.buildLaunchURL(for: discovered[0], fullPrompt: hugePrompt, compactPrompt: compactSample, cachedPromptPath: "/Users/test/Library/Caches/MacOverseas/ai-handoff-latest.md")!
-        precondition(cappedLocalURL.absoluteString.count <= AIHandoffPayloadBuilder.maxEncodedURLLength)
-        precondition(cappedLocalURL.absoluteString.contains("ai-handoff-latest.md"))
-
-        let app = AppDelegate(defaults: prefs, pasteboard: board)
+        let app = AppDelegate(defaults: prefs, pasteboard: board) { probes in
+            makeSnapshot(region: .nativeOverseas(code: "LL/A"), probes: probes)
+        }
         app.prepareWindow()
         app.window.appearance = NSAppearance(named: .aqua)
 
@@ -226,7 +174,7 @@ import QuartzCore
         let state = LaunchpadState(snapshot: snap, manualConfirmed: ["gpt.step2"])
         precondition(state.status(for: .appleNews) == .remaining(1))
         precondition(state.status(for: .intlMaps) == .remaining(1))
-        precondition(state.status(for: .chatgptExtension) == .available)
+        precondition(state.status(for: .chatgptExtension) == .needsAppleIntelligence)
         precondition(state.status(for: .devAndSafety) == .recovery && !state.pendingScenarios.contains(.devAndSafety))
 
         let newsAct = state.nextAction(for: state.remainingSteps(for: .appleNews).first!)
@@ -343,22 +291,22 @@ import QuartzCore
             for sub in parent.subviews { if let hit = findButton(title, inside: sub) { return hit } }
             return nil
         }
-        func click(_ title: String) {
+        func click(_ title: String, line: UInt = #line) {
             let scope = app.overlay?.body ?? (rootView as! LaunchpadBackdropView).grid
             guard let b = findButton(title, inside: scope) else { fatalError("missing button: \(title)") }
             precondition(b.isEnabled && !b.isHidden)
             rootView.layoutSubtreeIfNeeded()
             let center = NSPoint(x: b.bounds.midX, y: b.bounds.midY)
             let pt = b.convert(center, to: rootView.superview)
-            precondition(rootView.hitTest(pt) === b, "Hit target mismatch for \(title)")
+            precondition(rootView.hitTest(pt) === b, "Hit target mismatch for \(title) at test line \(line), got \(String(describing: rootView.hitTest(pt)))")
             b.performClick(nil)
             rootView.layoutSubtreeIfNeeded()
         }
 
         let grid = (rootView as! LaunchpadBackdropView).grid
         let badge = grid.subviews.compactMap { $0 as? GlassBadgePill }.first!
-        let score = findButton("网络体检中…", inside: grid) as! LaunchActionButton
-        let batch = findButton("交给 AI 全搞定", inside: grid)!
+        let score = findButton("网络检测", inside: grid) as! LaunchActionButton
+        let batch = findButton("预览排障文本", inside: grid)!
         precondition(badge.isLoading && score.isLoading && !score.isEnabled && batch.isHidden)
         precondition(badge.frame.width == 110)
 
@@ -380,7 +328,7 @@ import QuartzCore
         }
         tiles[0].performClick(nil)
         let previous = app.overlay!
-        click("软件内直接搞定")
+        click("开始设置")
         precondition(previous !== app.overlay && previous.superview == nil)
         precondition(previous.hitTest(NSPoint(x: 100, y: 100)) == nil)
         click("查看 3 步恢复模式引导")
@@ -391,45 +339,23 @@ import QuartzCore
         let pt = tiles[0].convert(NSPoint(x: 66, y: 61), to: rootView.superview)
         precondition(rootView.hitTest(pt) === tiles[0])
 
-        // Verify overseas batch handoff, emoji-free AI selector buttons (including Gemini / DeepSeek / ChatGPT Web / More AI), & manual confirmation
+        // Opening the preview must not alter the clipboard, launch another app or write a report.
         app.apply(snapshot: snap, confirmed: ["gpt.step2"])
-        rootView.layoutSubtreeIfNeeded()
-        click("交给 AI 全搞定")
+        let oldCount = board.changeCount
+        click("预览排障文本")
+        precondition(board.changeCount == oldCount)
+        click("一键复制")
         precondition(board.string(forType: .string) == batchPrompt)
-        precondition(findButton("Gemini", inside: app.overlay!.body) != nil)
-        precondition(findButton("DeepSeek", inside: app.overlay!.body) != nil)
-        precondition(findButton("ChatGPT 网页", inside: app.overlay!.body) != nil)
-        precondition(findButton("更多 AI ▾", inside: app.overlay!.body) != nil)
-        precondition(findButton("自动 ⌘V：关", inside: app.overlay!.body) != nil || findButton("自动 ⌘V：开", inside: app.overlay!.body) != nil)
         click("关闭")
-
         let readySnap = makeSnapshot(region: overseas)
         app.apply(snapshot: readySnap, confirmed: [])
         tiles[1].performClick(nil)
-        click("我花 30 秒自己点")
+        click("确认设置")
         click("我已确认完成")
         precondition(app.state!.pendingScenarios.isEmpty)
-        // Completing the final pending step triggers the one-time "All Unlocked" Star celebration modal!
-        precondition(app.overlay != nil)
-        precondition(findButton("前往 GitHub 点 Star 支持作者", inside: app.overlay!.body) != nil)
-        precondition(findButton("已就绪，先用起来", inside: app.overlay!.body) != nil)
-        click("已就绪，先用起来")
-        precondition(app.overlay == nil && findButton("交给 AI 全搞定", inside: rootView)!.isHidden)
-
-        // Verify Proxy Cleanliness titlebar pill, modal overlay, metric tiles, Apple CDN strip, and sanitized copy
-        click("纯净度 72 · 较纯净")
-        precondition(app.overlay != nil)
-        precondition(findButton("重新测速体检", inside: app.overlay!.body) != nil)
-        precondition(findButton("复制脱敏报告", inside: app.overlay!.body) != nil)
-        precondition(findButton("让 AI 帮优化", inside: app.overlay!.body) != nil)
-        precondition(findButton("复制直连规则", inside: app.overlay!.body) != nil)
-        click("复制脱敏报告")
-        let copiedClean = board.string(forType: .string) ?? ""
-        precondition(copiedClean.contains("较纯净 · 72 分") && copiedClean.contains("45.78.*.*") && !copiedClean.contains("45.78.76.111") && copiedClean.contains("Apple 模型下载 CDN"))
-        precondition(findButton("已复制报告", inside: app.overlay!.body) != nil)
-        click("关闭")
-        precondition(app.overlay == nil && findButton("纯净度 72 · 较纯净", inside: rootView)!.isEnabled)
-
+        precondition(findButton("好的", inside: app.overlay!.body) != nil)
+        click("好的")
+        precondition(app.overlay == nil && batch.isHidden)
         // Verify slow-proxied Apple CDN surfaces notice in Apple Intelligence + Cleanliness modal + Recovery card when hosts active
         let slowCDNSnap = SystemEnvironmentSnapshot(
             hardwareModel: "Mac15,9",
@@ -494,230 +420,84 @@ import QuartzCore
         tiles[0].performClick(nil)
         click("模型卡 13%？去提速")
         precondition(findButton("复制直连规则（长期治本）", inside: app.overlay!.body) != nil)
-        precondition(findButton("让 AI 帮我配好直连规则", inside: app.overlay!.body) != nil)
+        precondition(findButton("预览代理配置建议", inside: app.overlay!.body) != nil)
         precondition(findButton("临时一键提速（旁路由应急）", inside: app.overlay!.body) == nil)
         click("关闭")
         app.apply(snapshot: readySnap, confirmed: ["gpt.step2"])
         precondition(!app.state!.shouldShowAppleCDNNotice, "no CDN clutter when fast and idle")
 
-        // Verify fresh launch never presents an intrusive onboarding Star modal
-        precondition(app.overlay == nil, "fresh launch must stay unobstructed without onboarding Star modal")
-
-        // Verify StarPromptCoordinator state machine (Siri AI unlock, All unlocked, cross-reboot, no double-prompt, silent once starred)
-        var starredFlags = StarPromptFlags.empty
-        starredFlags.hasStarred = true
-
-        let allReadyState = LaunchpadState(snapshot: readySnap, manualConfirmed: ["gpt.step2"])
-        let aiReadyNewsPendingState = LaunchpadState(snapshot: usCountryCNLocale, manualConfirmed: ["gpt.step2"])
-        precondition(aiReadyNewsPendingState.status(for: .appleIntelligence) == .available && !aiReadyNewsPendingState.pendingScenarios.isEmpty)
-        // Already ready on first launch -> do NOT falsely celebrate
-        let (firstRunPrompt, _) = StarPromptCoordinator.evaluateUnlockMilestone(previous: nil, current: allReadyState, flags: .empty)
-        precondition(firstRunPrompt == nil, "must not celebrate on already-ready first launch")
-
-        // Pending CH/A -> AI unlocked while News still pending -> celebrates .aiUnlocked ONCE
-        let (aiPrompt, afterAI) = StarPromptCoordinator.evaluateUnlockMilestone(previous: chLockedState, current: aiReadyNewsPendingState, flags: .empty)
-        precondition(aiPrompt == .aiUnlocked && afterAI.promptedAIUnlocked && !afterAI.promptedAllUnlocked)
-        let (aiRepeat, _) = StarPromptCoordinator.evaluateUnlockMilestone(previous: chLockedState, current: aiReadyNewsPendingState, flags: afterAI)
-        precondition(aiRepeat == nil, "AI unlock celebration must fire at most once")
-
-        // Remaining News fixed -> all unlocked -> celebrates .allUnlocked ONCE
-        let (allPrompt, afterAll) = StarPromptCoordinator.evaluateUnlockMilestone(previous: aiReadyNewsPendingState, current: allReadyState, flags: afterAI)
-        precondition(allPrompt == .allUnlocked && afterAll.promptedAllUnlocked)
-        let (allRepeat, _) = StarPromptCoordinator.evaluateUnlockMilestone(previous: aiReadyNewsPendingState, current: allReadyState, flags: afterAll)
-        precondition(allRepeat == nil, "all-unlocked celebration must fire at most once")
-
-        // Simultaneous AI unlock + All unlocked -> fires ONLY .allUnlocked and suppresses subsequent .aiUnlocked
-        let (comboPrompt, afterCombo) = StarPromptCoordinator.evaluateUnlockMilestone(previous: chLockedState, current: allReadyState, flags: .empty)
-        precondition(comboPrompt == .allUnlocked && afterCombo.promptedAllUnlocked && afterCombo.promptedAIUnlocked)
-
-        // Cross-reboot detection (previous == nil, seenAIPending == true) -> celebrates .aiUnlocked
-        var rebootFlags = StarPromptFlags.empty
-        rebootFlags.seenAIPending = true
-        rebootFlags.seenAnyPending = true
-        let (rebootPrompt, _) = StarPromptCoordinator.evaluateUnlockMilestone(previous: nil, current: aiReadyNewsPendingState, flags: rebootFlags)
-        precondition(rebootPrompt == .aiUnlocked)
-
-        // Once user has starred -> permanently silent
-        let (silentPrompt, _) = StarPromptCoordinator.evaluateUnlockMilestone(previous: chLockedState, current: allReadyState, flags: starredFlags)
-        precondition(silentPrompt == nil)
-
-        // GitHub connectivity status badge formatting
-        precondition(GitHubConnectivityStatus.checking.badgeText(cachedStars: nil).contains("正在检测 GitHub"))
-        precondition(GitHubConnectivityStatus.reachable(latencyMs: 142, stars: 88).badgeText(cachedStars: nil) == "GitHub 连通正常（142ms）· yushu-ing/MacOverseas · 88 Stars")
-        precondition(GitHubConnectivityStatus.unreachable(detail: "timeout").badgeText(cachedStars: nil).contains("暂无法连上 GitHub"))
-
-        // Verify post-unlock celebration Star modals (.aiUnlocked / .allUnlocked) & manual support modal badge
-        app.showStarSupportModal(context: .aiUnlocked)
-        precondition(findButton("前往 GitHub 点 Star 支持作者", inside: app.overlay!.body) != nil)
-        precondition(findButton("下次再说", inside: app.overlay!.body) != nil)
-        click("下次再说")
-        precondition(app.overlay == nil)
-
-        app.showStarSupportModal(context: .allUnlocked)
-        precondition(findButton("前往 GitHub 点 Star 支持作者", inside: app.overlay!.body) != nil)
-        precondition(findButton("已就绪，先用起来", inside: app.overlay!.body) != nil)
-        click("已就绪，先用起来")
-        precondition(app.overlay == nil)
-
-        // Verify "MacGPS 定位" titlebar pill, modal overlay, and copy-MacGPS-link action
-        click("MacGPS 定位")
-        precondition(app.overlay != nil)
-        precondition(
-            findButton("打开 MacGPS 自由选点", inside: app.overlay!.body) != nil ||
-            findButton("前往 GitHub 下载 MacGPS", inside: app.overlay!.body) != nil
-        )
-        click("复制 MacGPS 链接")
-        precondition(board.string(forType: .string) == LocalSystemInspector.macGPSHomeURL)
-        precondition(findButton("已复制链接", inside: app.overlay!.body) != nil)
-        click("关闭")
-        precondition(app.overlay == nil && findButton("MacGPS 定位", inside: rootView)!.isEnabled)
-
-        // Verify "给作者鼓励" titlebar button, modal overlay, and copy-repo-link action
-        precondition(LocalSystemInspector.projectHomeURL == "https://github.com/yushu-ing/MacOverseas")
-        precondition(LocalSystemInspector.projectStarAPIURL == "https://api.github.com/repos/yushu-ing/MacOverseas")
-        precondition(LocalSystemInspector.webGuideURL == "https://yushu-ing.github.io/MacOverseas/")
-        click("给作者鼓励")
-        precondition(app.overlay != nil)
-        let manualRepoBadge = app.overlay!.body.subviews.compactMap { $0 as? GlassBadgePill }.first!
-        precondition(manualRepoBadge.isLoading, "manual Star modal should display GitHub connectivity loading badge")
-        precondition(findButton("前往 GitHub 给作者点 Star", inside: app.overlay!.body) != nil)
-        precondition(findButton("顺手给 MacGPS 点 Star", inside: app.overlay!.body) != nil)
-        click("复制仓库链接")
-        precondition(board.string(forType: .string) == "https://github.com/yushu-ing/MacOverseas")
-        precondition(findButton("已复制链接", inside: app.overlay!.body) != nil)
-        click("关闭")
-        precondition(app.overlay == nil && findButton("给作者鼓励", inside: rootView)!.isEnabled)
-
-        // Verify topbar non-overlapping pill geometry and "问题反馈" modal (GitHub Issue -> QQ Channel QR -> WeChat MP QR -> X DM)
-        precondition(LocalSystemInspector.projectNewIssueURL == "https://github.com/yushu-ing/MacOverseas/issues/new")
-        precondition(LocalSystemInspector.feedbackQQChannelID == "XiaoyuBoi001")
-        precondition(LocalSystemInspector.feedbackXProfileURL == "https://x.com/xiaoyuboi")
-        let topPills = [
-            findButton("MacGPS 定位", inside: rootView)!,
-            findButton("纯净度 72 · 较纯净", inside: rootView)!,
-            findButton("问题反馈", inside: rootView)!,
-            findButton("给作者鼓励", inside: rootView)!,
-            findButton("中/日", inside: rootView)!,
-            findButton("更多", inside: rootView)!,
+        func waitForCheck() {
+            let limit = Date().addingTimeInterval(10)
+            while badge.isLoading && Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            precondition(!badge.isLoading)
+        }
+        let appleRequests = [
+            "GET https://gspe1-ssl.ls.apple.com/pep/gcc",
+            "HEAD https://gs-loc.apple.com/",
+            "HEAD https://gspe19-ssl.ls.apple.com/",
+            "HEAD https://gspe21-ssl.ls.apple.com/",
+            "HEAD https://guzzoni.apple.com/",
+            "HEAD https://apple-relay.cloudflare.com/",
+            "HEAD https://apple-relay.fastly-edge.com/",
+            "HEAD https://mask-api.icloud.com/",
+            "HEAD https://updates.cdn-apple.com/"
         ]
-        precondition(topPills[0].frame.minX >= 84, "topbar must leave clearance for macOS traffic lights")
-        for i in 0..<(topPills.count - 1) {
-            precondition(topPills[i].frame.maxX + 4 <= topPills[i + 1].frame.minX, "topbar pills must not overlap")
-        }
-        precondition(topPills.last!.frame.maxX <= rootView.bounds.width - 10)
-        for pill in topPills.dropLast() {
-            let font = pill.font ?? NSFont.systemFont(ofSize: 12, weight: .medium)
-            let textW = ceil((pill.title as NSString).size(withAttributes: [.font: font]).width)
-            let availW = pill.bounds.width - 20 - (pill.image?.size.width ?? 0) - 5
-            precondition(textW <= availW + 1, "Chinese topbar pill truncated: '\(pill.title)' needs \(textW)px > \(availW)px")
-        }
-        for worstZhLabel in ["纯净度 100 · 极纯净", "纯净度 25 · 风险高", "网络体检中…", "网络未检测"] {
-            let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-            let textW = ceil((worstZhLabel as NSString).size(withAttributes: [.font: font]).width)
-            let availW = topPills[1].bounds.width - 20 - (topPills[1].image?.size.width ?? 0) - 5
-            precondition(textW <= availW + 1, "Chinese cleanliness pill label truncated: '\(worstZhLabel)' needs \(textW)px > \(availW)px")
-        }
-
-        click("问题反馈")
-        precondition(app.overlay != nil)
-        precondition(findButton("前往 GitHub 提交 Issue", inside: app.overlay!.body) != nil)
-        precondition(findButton("复制脱敏体检报告", inside: app.overlay!.body) != nil)
-        precondition(findButton("复制频道号", inside: app.overlay!.body) != nil)
-        precondition(findButton("放大二维码", inside: app.overlay!.body) != nil)
-        precondition(findButton("打开 X 私信", inside: app.overlay!.body) != nil)
-        click("复制脱敏体检报告")
-        let copiedFeedbackReport = board.string(forType: .string) ?? ""
-        precondition(copiedFeedbackReport.contains("Mac外区伴侣") && !copiedFeedbackReport.contains("45.78.76.111"))
-        precondition(findButton("已复制脱敏报告", inside: app.overlay!.body) != nil)
-        click("复制频道号")
-        precondition(board.string(forType: .string) == "XiaoyuBoi001")
-        precondition(findButton("已复制频道号", inside: app.overlay!.body) != nil)
-        click("复制链接")
-        precondition(board.string(forType: .string) == "https://x.com/xiaoyuboi")
-        click("放大 QQ 频道二维码")
-        precondition(findButton("返回问题反馈", inside: app.overlay!.body) != nil)
-        precondition(findButton("复制频道号", inside: app.overlay!.body) != nil)
-        click("返回问题反馈")
-        precondition(findButton("前往 GitHub 提交 Issue", inside: app.overlay!.body) != nil)
-        click("放大二维码")
-        precondition(findButton("返回问题反馈", inside: app.overlay!.body) != nil)
-        click("返回问题反馈")
+        precondition(app.overlay == nil)
+        precondition(findButton("给作者鼓励", inside: grid) == nil)
+        precondition(findButton("问题反馈", inside: grid) == nil)
+        click("本机检查")
+        waitForCheck()
+        precondition(!app.state!.snapshot.probes.wasTested)
+        precondition(app.state!.status(for: .appleNews) == .needsNetwork)
+        precondition(app.state!.status(for: .appleIntelligence) == .needsNetwork)
+        precondition(app.state!.status(for: .chatgptExtension) == .needsNetwork)
+        precondition(app.state!.sanitizedReport.contains("Fake-IP=not tested | IPv6Leak=not tested"))
+        precondition(app.state!.buildAIHandoff(for: .appleIntelligence)?.contains("尚未联网检测") == true)
+        let localMaps = LaunchpadState(snapshot: makeSnapshot(region: overseas, countrydCombined: ["CN"], probes: .empty), manualConfirmed: [])
+        precondition(localMaps.remainingSteps(for: .intlMaps).first?.id == "maps.step2")
+        precondition(LaunchpadState(snapshot: makeSnapshot(region: overseas, eligibility: .empty), manualConfirmed: []).status(for: .appleIntelligence) == .unknownEligibility)
+        click("网络检测")
         click("关闭")
-        precondition(app.overlay == nil && findButton("问题反馈", inside: rootView)!.isEnabled)
-
-        // Verify 1-click topbar "中/日" toggle to Japanese, right-click language menu, zero topbar overlap / text clipping, Japanese modals, and 1-click toggle back to Chinese
-        let langPill = findButton("中/日", inside: rootView) as! LaunchActionButton
-        precondition(langPill.contextMenuBuilder?().items.count == 3, "language pill right-click menu must expose Follow System / zh-Hans / ja")
+        click("定位")
+        precondition(findButton("美国 · 旧金山", inside: app.overlay!.body) != nil)
+        click("关闭")
+        precondition(OfflineProbeProtocol.take().isEmpty)
+        click("网络检测")
+        click("开始检测")
+        waitForCheck()
+        precondition(OfflineProbeProtocol.take() == appleRequests.sorted())
+        precondition(app.state!.snapshot.probes.chatgpt == .pending)
+        click("同时检测 ChatGPT（连接 chatgpt.com）")
+        click("开始检测")
+        waitForCheck()
+        precondition(OfflineProbeProtocol.take() == (appleRequests + ["GET https://chatgpt.com/cdn-cgi/trace"]).sorted())
+        precondition(app.state!.snapshot.probes.chatgpt.isOK)
+        precondition(!app.state!.sanitizedReport.contains("203.0.113.41"))
+        click("关闭")
+        click("本机检查")
+        waitForCheck()
+        precondition(OfflineProbeProtocol.take().isEmpty && !app.state!.snapshot.probes.wasTested)
+        func verifyHeader(_ titles: [String]) {
+            let buttons = titles.map { findButton($0, inside: grid)! }
+            precondition(zip(buttons, buttons.dropFirst()).allSatisfy { $0.frame.maxX < $1.frame.minX })
+            for button in buttons {
+                precondition(button.frame.maxX <= grid.bounds.width)
+                precondition((button.title as NSString).size(withAttributes: [.font: button.font!]).width <= button.frame.width - 25)
+            }
+        }
+        verifyHeader(["定位","本机检查","网络检测","中/日"])
         click("中/日")
-        rootView.layoutSubtreeIfNeeded()
-        precondition(AppLanguageManager.current == .ja && app.window.title == "MacOverseas", "1-click topbar 中/日 toggle switches to Japanese and updates window title")
-
-        let jaTopPills: [NSButton] = [
-            findButton("MacGPS 位置", inside: rootView)!,
-            findButton("清浄度 72 · 良好", inside: rootView)!,
-            findButton("お問合せ", inside: rootView)!,
-            findButton("Starで応援", inside: rootView) ?? findButton("応援に感謝", inside: rootView)!,
-            findButton("中/日", inside: rootView)!,
-            findButton("その他", inside: rootView)!,
-        ]
-        precondition(jaTopPills[0].frame.minX >= 84, "Japanese topbar must leave clearance for traffic lights")
-        for i in 0..<(jaTopPills.count - 1) {
-            precondition(jaTopPills[i].frame.maxX + 4 <= jaTopPills[i + 1].frame.minX, "Japanese topbar pills must not overlap")
-        }
-        precondition(jaTopPills.last!.frame.maxX <= rootView.bounds.width - 10)
-        // Verify zero text truncation on all Japanese topbar pills (including worst-case 100 score)
-        for pill in jaTopPills.dropLast() {
-            let font = pill.font ?? NSFont.systemFont(ofSize: 12, weight: .medium)
-            let textW = ceil((pill.title as NSString).size(withAttributes: [.font: font]).width)
-            let availW = pill.bounds.width - 20 - (pill.image?.size.width ?? 0) - 5
-            precondition(textW <= availW + 1, "Japanese topbar pill truncated: '\(pill.title)' needs \(textW)px > \(availW)px")
-        }
-        for worstLabel in ["清浄度 100 · 優秀", "清浄度 25 · 危険", "回線診断中…", "回線未診断"] {
-            let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-            let textW = ceil((worstLabel as NSString).size(withAttributes: [.font: font]).width)
-            let availW = jaTopPills[1].bounds.width - 20 - (jaTopPills[1].image?.size.width ?? 0) - 5
-            precondition(textW <= availW + 1, "Japanese cleanliness pill label truncated: '\(worstLabel)' needs \(textW)px > \(availW)px")
-        }
-        for sc in ScenarioID.allCases {
-            let w = ceil((sc.tileCaption as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width)
-            precondition(w <= 136, "Japanese tile caption truncated: '\(sc.tileCaption)' width=\(w)")
-        }
-
-        // Open Japanese modals and verify buttons & copy actions work cleanly
-        click("清浄度 72 · 良好")
-        precondition(app.overlay != nil)
-        precondition(findButton("再計測・診断", inside: app.overlay!.body) != nil)
-        precondition(findButton("レポートコピー", inside: app.overlay!.body) != nil)
-        precondition(findButton("AI に最適化を依頼", inside: app.overlay!.body) != nil)
+        precondition(AppLanguageManager.current == .ja)
+        verifyHeader(["位置","本体を確認","回線診断","中/日"])
+        click("回線診断")
+        precondition(findButton("診断を開始", inside: app.overlay!.body) != nil)
         click("閉じる")
-        precondition(app.overlay == nil)
-
-        click("お問合せ")
-        precondition(app.overlay != nil)
-        precondition(findButton("GitHub で Issue を投稿", inside: app.overlay!.body) != nil)
-        precondition(findButton("匿名化レポートをコピー", inside: app.overlay!.body) != nil)
-        precondition(findButton("ID をコピー", inside: app.overlay!.body) != nil)
-        precondition(findButton("QR を拡大", inside: app.overlay!.body) != nil)
-        precondition(findButton("X で DM", inside: app.overlay!.body) != nil)
-        click("閉じる")
-        precondition(app.overlay == nil)
-
-        app.apply(snapshot: snap, confirmed: ["gpt.step2"])
-        rootView.layoutSubtreeIfNeeded()
-        click("AI におまかせ")
-        precondition(findButton("全文表示 / コピー", inside: app.overlay!.body) != nil)
-        precondition(findButton("他の AI ▾", inside: app.overlay!.body) != nil)
-        click("閉じる")
-        precondition(app.overlay == nil)
-
-        // 1-click topbar "中/日" toggle back to Chinese and verify full restoration
         click("中/日")
-        rootView.layoutSubtreeIfNeeded()
-        precondition(AppLanguageManager.current == .zhHans && app.window.title == "Mac外区伴侣")
-        precondition(findButton("MacGPS 定位", inside: rootView) != nil && findButton("问题反馈", inside: rootView) != nil)
-
-        print("PASS: all-in-one SHA-256 verification, RegionSpoof parser, built-in location/CH-A flows, star milestone flows, Japanese i18n/layout checks, and 8-tile UI tests passed.")
-        print("PASS: centered transforms, loading states, immediate result visibility, modal replacement and synchronous hit testing.")
+        precondition(AppLanguageManager.current == .zhHans)
+        precondition(OfflineProbeProtocol.take().isEmpty)
+        print("PASS: integrity, recovery, eight scenarios, manual copy, local-only checks, 9/10 allowlisted requests and Chinese/Japanese UI")
     }
 }
 #endif

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT_APP="${1:-$ROOT/dist/Mac外区伴侣.app}"
-VENDOR_AI="$ROOT/Vendor/enableMacosAI"
+VENDOR_SRC="$ROOT/Vendor/enableMacosAI"
 BUILD_TMP="$(mktemp -d)"
 trap 'rm -rf "$BUILD_TMP"' EXIT
 
@@ -30,6 +30,14 @@ codesign --force --sign - --identifier com.chuupiaye.macoverseas.helper --option
 HELPER_SHA="$(sha_file "$HELPER_BIN")"
 HELPER_SIZE="$(/usr/bin/stat -f %z "$HELPER_BIN")"
 
+echo "Building RegionSpoof.kext from vendored source..."
+VENDOR_AI="$BUILD_TMP/enableMacosAI"
+mkdir "$VENDOR_AI"
+for item in install.sh region-kext-load.sh com.local.regionkext.plist pcc-diagnose.sh LICENSE NOTICE.txt; do
+  test -f "$VENDOR_SRC/$item" && test ! -L "$VENDOR_SRC/$item" || exit 1
+  cp "$VENDOR_SRC/$item" "$VENDOR_AI/"
+done
+bash "$ROOT/Tools/build-kext.sh" "$VENDOR_AI"
 AI_INSTALL_SHA="$(sha_file "$VENDOR_AI/install.sh")"
 AI_LOADER_SHA="$(sha_file "$VENDOR_AI/region-kext-load.sh")"
 AI_PLIST_SHA="$(sha_file "$VENDOR_AI/com.local.regionkext.plist")"
@@ -60,7 +68,6 @@ APP_SOURCES=(
   "$ROOT/Sources/NetworkProber.swift"
   "$PINNED_SWIFT"
   "$ROOT/Sources/BuiltInEngines.swift"
-  "$ROOT/Sources/AIHandoff.swift"
   "$ROOT/Sources/GlassUI.swift"
   "$ROOT/Sources/LaunchpadLogic.swift"
   "$ROOT/Sources/LaunchpadViews.swift"
@@ -78,7 +85,7 @@ echo "[4/8] Running official Launchpad UI & built-in engine tests (zero sudo)...
   sed -n '/^func makeProbes(/,/^test(/{ /^test(/!p; }' "$ROOT/Tests/main.swift"
 } | swiftc -O -parse-as-library -whole-module-optimization -module-name MacOverseas -D LAUNCHPAD_TEST "${FRAMEWORKS[@]}" \
   "${APP_SOURCES[@]}" "$ROOT/Tests/LaunchpadTests.swift" - -o "$BUILD_TMP/ui-tests"
-"$BUILD_TMP/ui-tests" "$VENDOR_AI" "$ROOT/Resources"
+"$BUILD_TMP/ui-tests" "$VENDOR_AI"
 
 if [ ! -f "$ROOT/AppIcon.icns" ]; then
   echo "[5/8] Generating AppIcon.icns..."
@@ -105,14 +112,14 @@ cp "$ROOT/Info.plist" "$STAGE_APP/Contents/Info.plist"
 cp "$ROOT/AppIcon.icns" "$STAGE_APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$STAGE_APP/Contents/Resources/LICENSE"
 cp "$ROOT/rules.json" "$STAGE_APP/Contents/Resources/rules.json"
-cp "$ROOT/Resources/qr-qq-channel.png" "$STAGE_APP/Contents/Resources/qr-qq-channel.png"
-cp "$ROOT/Resources/qr-wechat-mp.jpg" "$STAGE_APP/Contents/Resources/qr-wechat-mp.jpg"
 cp -R "$ROOT/Resources/zh-Hans.lproj" "$STAGE_APP/Contents/Resources/zh-Hans.lproj"
 cp -R "$ROOT/Resources/ja.lproj" "$STAGE_APP/Contents/Resources/ja.lproj"
 
 echo "[8/8] Ad-hoc signing & verifying..."
 codesign --force --sign - --entitlements "$ROOT/Entitlements.plist" "$STAGE_APP"
 codesign --verify --deep --strict --all-architectures "$STAGE_APP"
+codesign --verify --strict "$STAGE_APP/Contents/Resources/enableMacosAI/RegionSpoof.kext"
+diff -qr "$VENDOR_AI" "$STAGE_APP/Contents/Resources/enableMacosAI"
 [[ "$(sha_file "$STAGE_APP/Contents/Helpers/MacLocationHelper")" == "$HELPER_SHA" ]]
 
 mkdir -p "$(dirname "$OUT_APP")"

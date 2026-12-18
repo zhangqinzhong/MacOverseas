@@ -17,6 +17,9 @@ extension ScenarioID {
 
 enum LaunchTileStatus: Equatable {
     case checking
+    case needsNetwork
+    case needsAppleIntelligence
+    case unknownEligibility
     case available
     case remaining(Int)
     case confirm
@@ -26,7 +29,10 @@ enum LaunchTileStatus: Equatable {
     var label: String {
         switch self {
         case .checking: return L("检测中", ja: "診断中")
-        case .available: return L("已可用", ja: "利用可能")
+        case .needsNetwork: return L("待联网检测", ja: "回線未診断")
+        case .needsAppleIntelligence: return L("需 Apple 智能", ja: "AI 設定が必要")
+        case .unknownEligibility: return L("资格待确认", ja: "資格未確認")
+        case .available: return L("检查通过", ja: "確認済み")
         case .remaining(let n): return L("差 \(n) 步", ja: "残り \(n) 件")
         case .confirm: return L("待确认", ja: "要確認")
         case .unsupported: return L("暂不支持", ja: "非対応")
@@ -64,7 +70,7 @@ struct LaunchpadState {
     init(snapshot: SystemEnvironmentSnapshot, manualConfirmed: Set<String>) {
         self.snapshot = snapshot
         self.manualConfirmed = manualConfirmed
-        let all = ScenarioEvaluator.evaluateAll(snapshot: snapshot, probesLoading: false)
+        let all = ScenarioEvaluator.evaluateAll(snapshot: snapshot, probesLoading: !snapshot.probes.wasTested)
         self.evaluations = Dictionary(uniqueKeysWithValues: all.map { ($0.scenario, $0) })
     }
 
@@ -73,7 +79,10 @@ struct LaunchpadState {
     }
 
     func remainingSteps(for scenario: ScenarioID) -> [ScenarioStep] {
-        evaluations[scenario]?.steps.filter { !$0.isEffectivelyDone(manualDoneIDs: manualConfirmed) } ?? []
+        let steps = evaluations[scenario]?.steps.filter { !$0.isEffectivelyDone(manualDoneIDs: manualConfirmed) } ?? []
+        guard !snapshot.probes.wasTested else { return steps }
+        // Maps lists its network step first. Keep offline location actions accessible.
+        return steps.filter { !$0.relatedProxySection } + steps.filter { $0.relatedProxySection }
     }
 
     func completedCount(for scenario: ScenarioID) -> Int {
@@ -89,7 +98,18 @@ struct LaunchpadState {
             return .unsupported
         }
         let todo = remainingSteps(for: scenario)
-        if todo.isEmpty { return .available }
+        if scenario == .chatgptExtension {
+            let ai = status(for: .appleIntelligence)
+            if ai != .available && ai != .needsNetwork { return .needsAppleIntelligence }
+            if snapshot.probes.chatgpt == .pending { return .needsNetwork }
+        }
+        if todo.first?.relatedProxySection == true && !snapshot.probes.wasTested {
+            return .needsNetwork
+        }
+        if todo.isEmpty {
+            if scenario == .appleIntelligence && snapshot.eligibility.greymatter == nil { return .unknownEligibility }
+            return .available
+        }
         if todo.allSatisfy(\.isManualCheckable) { return .confirm }
         return .remaining(todo.count)
     }
@@ -125,7 +145,8 @@ struct LaunchpadState {
 
     var compactStatusChipText: String {
         let region = snapshot.regionClass.shortBadge
-        let exitText = snapshot.probes.pepGcc.map { L("出口 \($0)", ja: "出口 \($0)") } ?? L("出口待检", ja: "出口未診断")
+        let exitText = snapshot.probes.pepGcc.map { L("出口 \($0)", ja: "出口 \($0)") }
+            ?? (snapshot.probes.wasTested ? L("出口未知", ja: "出口不明") : L("仅本机检查", ja: "ローカル診断"))
         let betaTag = snapshot.isBetaOS ? " · Beta" : ""
         return "\(region) · \(exitText)\(betaTag)"
     }
@@ -141,8 +162,8 @@ struct LaunchpadState {
             )
         }
         return L(
-            "各项条件都已满足，直接打开就能用，无需重复配置。\(betaNote)",
-            ja: "すべての条件を満たしています。そのまま利用できます（再設定不要）。\(betaNote)"
+            "已通过当前检查。请在对应服务中确认账号权限和实际使用情况。\(betaNote)",
+            ja: "チェックを通過しました。アカウントの権限と動作は各サービスでご確認ください。\(betaNote)"
         )
     }
 
@@ -203,7 +224,7 @@ struct LaunchpadState {
             if snapshot.regionClass.isChinaMainland {
                 if snapshot.sip.kextSigningDisabled {
                     return LaunchNextAction(
-                        summary: L("恢复模式已放行！直接在软件内一键安装内置国行区码解锁（RegionSpoof），无需跳 GitHub 或敲终端。", ja: "リカバリ設定は完了しています！内蔵の地域コード解除（RegionSpoof）をそのままワンクリックで導入できます。"),
+                        summary: L("可安装内置区码扩展。安装前请确认已备份系统。", ja: "リカバリ設定は完了しています！内蔵の地域コード解除（RegionSpoof）をそのままワンクリックで導入できます。"),
                         buttonLabel: L("一键安装国行区码解锁", ja: "地域コード解除をインストール"),
                         destination: .builtInRegionSpoofInstall,
                         canRefreshPCC: false,
@@ -357,7 +378,7 @@ struct LaunchpadState {
             } else if step.id == "gpt.step1" {
                 summary = L("打开代理「TUN 模式」并切到美国 / 日本 / 新加坡节点（OpenAI 不支持香港出口）。", ja: "プロキシの「TUN モード」をオンにし、米国・日本・シンガポール等を選択してください（香港は OpenAI 非対応）。")
             } else {
-                summary = L("确保代理已开「TUN 模式」并选海外节点；规则模式不通可先切「全局」或点下方交给 AI 配好。", ja: "プロキシの「TUN モード」と海外ノードを確認してください。ルールモードで通らない場合は Global または下の AI 自動設定をお試しください。")
+                summary = L("检查代理的 TUN 模式和海外节点。规则模式不通时可查看代理配置建议。", ja: "プロキシの「TUN モード」と海外ノードを確認してください。ルールモードで接続できない場合はプロキシ設定のヒントをご覧ください。")
             }
             return LaunchNextAction(
                 summary: summary,
@@ -371,18 +392,6 @@ struct LaunchpadState {
 
     var sanitizedReport: String {
         CompanionPromptGenerator.diagnosticReport(snapshot: snapshot, appVersion: appVersionString)
-    }
-
-    var cleanlinessReport: ProxyCleanlinessReport {
-        ProxyCleanlinessEvaluator.evaluate(probes: snapshot.probes)
-    }
-
-    var sanitizedCleanlinessReport: String {
-        CompanionPromptGenerator.proxyCleanlinessReport(snapshot: snapshot, appVersion: appVersionString)
-    }
-
-    var cleanlinessAIPrompt: String {
-        CompanionPromptGenerator.aiCleanlinessOptimizePrompt(snapshot: snapshot, appVersion: appVersionString)
     }
 
     var shouldShowAppleCDNNotice: Bool {
@@ -443,6 +452,7 @@ struct LaunchpadState {
         let sceneNames = scenes.map(\.tileCaption).joined(separator: "、")
         let taskBlocks = scenes.map { scene -> String in
             let stepsText = remainingSteps(for: scene).map { step -> String in
+                if let note = snapshot.probes.untestedNote(for: step) { return "  - \(step.title) · \(note)" }
                 let act = nextAction(for: step)
                 let why = step.blockerReason ?? L("待确认", ja: "要確認")
                 var line = L(
@@ -551,155 +561,5 @@ struct LaunchpadState {
             - **安全ルール**：`/var/db/mac-location-preferences-probe/` のオリジナルバックアップは絶対削除しないこと。Siri/PCC の `32001` 制限時は待機すること。完了後は読み取り専用検証を行い、「MacOverseas」の再診断で緑になることを確認させてください！
             """
         )
-    }
-
-    /// Concise URL-safe prompt preserving every pending blocker and core telemetry for deep-link prefill.
-    func buildCompactAIHandoff(for target: ScenarioID?) -> String {
-        let scenes: [ScenarioID]
-        if let target {
-            scenes = [target]
-        } else {
-            scenes = pendingScenarios
-        }
-        let names = scenes.map(\.tileCaption).joined(separator: "、")
-        let todoLines = scenes.flatMap { scene -> [String] in
-            let steps = remainingSteps(for: scene)
-            if steps.isEmpty {
-                return [L("- \(scene.tileCaption)：自动体检全绿，但实际使用异常，请帮忙深查", ja: "- \(scene.tileCaption)：自動診断は正常ですが実利用時に異常が出るため調査をお願いします")]
-            }
-            return steps.map { step in
-                let why = step.blockerReason ?? L("待确认", ja: "要確認")
-                return L("- \(scene.tileCaption) 第\(step.number)步(\(step.title))：\(why)", ja: "- \(scene.tileCaption) ステップ\(step.number)(\(step.title))：\(why)")
-            }
-        }.joined(separator: "\n")
-
-        let s = snapshot
-        let p = s.probes
-        let comb = s.countrydCombined.isEmpty ? "none" : s.countrydCombined.joined(separator: ",")
-        return L(
-            """
-            帮我在这台 Mac 上搞定「\(names)」（跳过已完成项，改前先备份并征得我同意，严禁删 /var/db/mac-location-preferences-probe/）：
-            \(todoLines)
-
-            本机脱敏现状：
-            - 机型/区码：\(s.hardwareModel) | \(s.regionClass.shortBadge) | SIP kext放行=\(s.sip.kextSigningDisabled) | RegionSpoof=\(s.hasRegionSpoofKext) | AMFI绕过=\(s.amfiBypassDetected)
-            - 网络：\(p.proxyMode.shortLabel) | 客户端=\(s.detectedProxyAppName ?? "未知") | pep/gcc=\(p.pepGcc ?? "fail") | MITM=\(p.appleMITMDetected) | Siri=\(p.siri.reportCode) | PCC=\(p.pccRelay.reportCode) | ChatGPT=\(p.chatgpt.reportCode) | 模型CDN=\(p.appleCDN.status.shortText)
-            - 地区/定位：AppleLocale=\(s.localeIdentifier) | countryd=\(comb)(\(s.countrydLocked ? "锁" : "未锁")) | 地图源=\(s.tileGroupStatus.label)
-            - 说明：Mac外区伴侣已内置定位引擎与国行 enableMacosAI 解锁；如需改代理请先查真实配置与分组名再置顶规则，每步用大白话告诉我点哪里。
-            """,
-            ja: """
-            この Mac で「\(names)」を設定したいです（完了項目はスキップ、変更前にバックアップと承認必須、/var/db/mac-location-preferences-probe/ は削除厳禁）：
-            \(todoLines)
-
-            匿名化診断サマリー：
-            - 機種/地域：\(s.hardwareModel) | \(s.regionClass.shortBadge) | SIP kext許可=\(s.sip.kextSigningDisabled) | RegionSpoof=\(s.hasRegionSpoofKext) | AMFI回避=\(s.amfiBypassDetected)
-            - 回線：\(p.proxyMode.shortLabel) | クライアント=\(s.detectedProxyAppName ?? "不明") | pep/gcc=\(p.pepGcc ?? "fail") | MITM=\(p.appleMITMDetected) | Siri=\(p.siri.reportCode) | PCC=\(p.pccRelay.reportCode) | ChatGPT=\(p.chatgpt.reportCode) | CDN=\(p.appleCDN.status.shortText)
-            - 地域/位置：AppleLocale=\(s.localeIdentifier) | countryd=\(comb)(\(s.countrydLocked ? "ロック済" : "未ロック")) | マップ=\(s.tileGroupStatus.label)
-            - 補足：MacOverseas は位置エンジンと enableMacosAI を内蔵しています。プロキシ編集時は実設定とグループ名を確認し、手順は短い日本語で案内してください。
-            """
-        )
-    }
-}
-
-// MARK: - Organic Star Guidance State Machine
-
-enum StarPromptContext: Equatable {
-    case aiUnlocked
-    case allUnlocked
-    case manualSupport
-}
-
-enum GitHubConnectivityStatus: Equatable {
-    case checking
-    case reachable(latencyMs: Int, stars: Int?)
-    case unreachable(detail: String)
-
-    func badgeText(cachedStars: Int?) -> String {
-        let stars = { () -> Int? in
-            if case .reachable(_, let s) = self, let s, s > 0 { return s }
-            return (cachedStars ?? 0) > 0 ? cachedStars : nil
-        }()
-        let starSuffix = stars.map { " · \($0) Stars" } ?? ""
-        switch self {
-        case .checking:
-            return L("正在检测 GitHub 连通性…", ja: "GitHub 接続を確認中…")
-        case .reachable(let ms, _):
-            return L("GitHub 连通正常（\(ms)ms）· yushu-ing/MacOverseas\(starSuffix)", ja: "GitHub 接続OK（\(ms)ms）· yushu-ing/MacOverseas\(starSuffix)")
-        case .unreachable:
-            return L("暂无法连上 GitHub · 请先开启海外代理", ja: "GitHub へ接続できません · 海外プロキシをオンにしてください")
-        }
-    }
-}
-
-struct StarPromptFlags: Equatable {
-    var hasStarred: Bool
-    var seenAIPending: Bool
-    var seenAnyPending: Bool
-    var promptedAIUnlocked: Bool
-    var promptedAllUnlocked: Bool
-
-    static let empty = StarPromptFlags(
-        hasStarred: false,
-        seenAIPending: false,
-        seenAnyPending: false,
-        promptedAIUnlocked: false,
-        promptedAllUnlocked: false
-    )
-}
-
-enum StarPromptCoordinator {
-    /// Evaluates one-time unlock celebration Star prompts while persisting cross-reboot pending state.
-    /// Guarantees:
-    /// 1. Silent forever once user has starred.
-    /// 2. Each milestone fires at most once per machine.
-    /// 3. Never double-prompts if AI unlock and all-unlocked happen on the same transition.
-    /// 4. Only celebrates genuine pending -> available transitions (in-session or across Mac reboot).
-    static func evaluateUnlockMilestone(
-        previous: LaunchpadState?,
-        current: LaunchpadState,
-        flags: StarPromptFlags
-    ) -> (prompt: StarPromptContext?, updatedFlags: StarPromptFlags) {
-        var next = flags
-        let aiStatus = current.status(for: .appleIntelligence)
-        let aiNowReady = (aiStatus == .available)
-        let aiNowPending: Bool
-        switch aiStatus {
-        case .remaining, .confirm: aiNowPending = true
-        default: aiNowPending = false
-        }
-        let allNowReady = current.pendingScenarios.isEmpty
-        let anyNowPending = !allNowReady
-
-        let aiWasPending: Bool = {
-            if flags.seenAIPending { return true }
-            guard let prev = previous else { return false }
-            switch prev.status(for: .appleIntelligence) {
-            case .remaining, .confirm: return true
-            default: return false
-            }
-        }()
-        let anyWasPending: Bool = {
-            if flags.seenAnyPending { return true }
-            guard let prev = previous else { return false }
-            return !prev.pendingScenarios.isEmpty
-        }()
-
-        if aiNowPending { next.seenAIPending = true }
-        if anyNowPending { next.seenAnyPending = true }
-
-        guard !flags.hasStarred else { return (nil, next) }
-
-        if allNowReady && anyWasPending && !flags.promptedAllUnlocked {
-            next.promptedAllUnlocked = true
-            if aiNowReady { next.promptedAIUnlocked = true }
-            return (.allUnlocked, next)
-        }
-
-        if aiNowReady && aiWasPending && !flags.promptedAIUnlocked {
-            next.promptedAIUnlocked = true
-            return (.aiUnlocked, next)
-        }
-
-        return (nil, next)
     }
 }
