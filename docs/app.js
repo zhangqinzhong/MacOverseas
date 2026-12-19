@@ -21,7 +21,7 @@ const SCENARIOS = [
     id: "apple_news",
     title: "Apple News & News+",
     short: "美/英/加/澳区新闻聚合，可保留中文系统界面",
-    gates: "内置一键美区定位（或 MacGPS）+ 锁定 countryd + 系统地区 US/GB/CA/AU + 代理放行",
+    gates: "内置一键美区定位（或 MacGPS）+ 锁定 countryd + 系统地区与出口为 US/GB/CA/AU，代理覆盖 gateway.icloud.com 和 News API",
     macgps: "已内置（可选 MacGPS）",
     sip: "无需关闭 SIP",
     sipRequiredForCH: false,

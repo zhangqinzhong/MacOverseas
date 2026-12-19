@@ -81,7 +81,10 @@ func makeSnapshot(
         linwoodAvailabilityInput: 1
     ),
     eligibilityLockedFiles: [EligibilityLockedFile] = [],
-    probes: NetworkProbeSnapshot = makeProbes()
+    probes: NetworkProbeSnapshot = makeProbes(),
+    qwenBridge: QwenBridgePublicStatus = .notInstalled,
+    systemQwenExtension: SystemQwenExtensionState = .unknown,
+    qwenBridgeHelperOutdated: Bool = false
 ) -> SystemEnvironmentSnapshot {
     SystemEnvironmentSnapshot(
         hardwareModel: "Mac15,9",
@@ -108,8 +111,41 @@ func makeSnapshot(
         tileGroupStatus: tileStatus,
         eligibility: eligibility,
         eligibilityLockedFiles: eligibilityLockedFiles,
-        probes: probes
+        probes: probes,
+        qwenBridge: qwenBridge,
+        systemQwenExtension: systemQwenExtension,
+        qwenBridgeHelperOutdated: qwenBridgeHelperOutdated
     )
+}
+
+test("Explicit endpoints and secret isolation across provider and URL changes") {
+    expect(QwenBridgeConfig.isAllowedEndpoint("https://example.test/v1"), "HTTPS allowed")
+    expect(QwenBridgeConfig.isAllowedEndpoint("http://127.0.0.1:11434/v1"), "local API allowed")
+    for url in ["http://example.test", "http://localhost.evil.test", "https://name:secret@example.test", "https://example.test/?token=1", "file:///tmp/"] {
+        expect(!QwenBridgeConfig.isAllowedEndpoint(url), "invalid endpoint accepted")
+    }
+    var original = QwenBridgeConfig.defaultConfig
+    original.apiKey = "mock-key"
+    original.imageAPIKey = "mock-image"
+    var images = original
+    images.imageMode = .gemini
+    images.enableImage = true
+    images.imageAPIKey = ""
+    expect(images.resolvedImageTarget() == nil, "independent provider requires an independent key")
+    images.imageAPIKey = "mock-image-key"
+    expect(images.resolvedImageTarget()?.apiKey == "mock-image-key", "separate key selected")
+    images.imageMode = .followChat
+    expect(images.resolvedImageTarget()?.apiKey == "mock-key", "follow-chat uses the chat key")
+    var next = QwenBridgeConfig.defaultConfig
+    next.keepExistingAPIKey = true
+    next.keepExistingImageAPIKey = true
+    expect(next.mergedPreservingSecrets(previous: original).apiKey == "mock-key", "same endpoint")
+    next.baseURL = "https://other.test/v1"
+    let result = next.mergedPreservingSecrets(previous: original)
+    expect(result.apiKey.isEmpty && result.imageAPIKey.isEmpty, "new endpoint must not inherit credentials")
+    next.baseURL = original.baseURL
+    next.provider = .custom
+    expect(next.mergedPreservingSecrets(previous: original).apiKey.isEmpty, "new provider must not inherit credentials")
 }
 
 test("3-state Region-info classifier separates CH/A mainland, spoofedByKext, nativeOverseas, and unknown") {
@@ -609,9 +645,11 @@ test("Japanese localization resolution, Apple Intelligence ja-JP detection, and 
     expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["ja-JP", "en-US"]) == .ja, "system ja-JP resolves to .ja")
     expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["ja", "zh-Hans-CN"]) == .ja, "system ja resolves to .ja")
     expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["zh-Hans-CN", "ja-JP"]) == .zhHans, "system zh-Hans-CN resolves to .zhHans")
-    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["en-US"]) == .zhHans, "fallback non-ja resolves to .zhHans")
+    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["en-US"]) == .en, "system en-US resolves to .en")
+    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["fr-FR"]) == .en, "unlisted system language falls back to .en")
     expect(AppLanguageManager.resolve(preference: .ja, preferredLanguages: ["zh-Hans-CN"]) == .ja, "manual .ja overrides zh system")
     expect(AppLanguageManager.resolve(preference: .zhHans, preferredLanguages: ["ja-JP"]) == .zhHans, "manual .zhHans overrides ja system")
+    expect(AppLanguageManager.resolve(preference: .en, preferredLanguages: ["zh-Hans-CN"]) == .en, "manual .en overrides zh system")
 
     // 2. Apple Intelligence with Japanese system/Siri language (macOS 15.4+ eligible vs macOS 15.1 blocked)
     let jaElig = EligibilitySnapshot(
@@ -786,6 +824,441 @@ test("EXTERNAL_BOOT_DRIVE eligibility block is humanized and flagged in both zh-
         let eval = ScenarioEvaluator.evaluate(.appleIntelligence, snapshot: snap, probesLoading: false)
         expect(eval.steps[0].completed == false && (eval.steps[0].blockerReason?.contains("外付けディスク") == true), "ja step 1 explains external boot drive")
         expect(eval.checks.contains(where: { $0.title == "起動ディスク" && $0.status == .fail }), "ja checks include boot drive failure")
+    }
+}
+
+test("Japan/ja P0+P1+P2 regressions: Bundle preference, local-exit redaction, non-CN countryd, hot-switch i18n, CDN & rules") {
+    // 1. P1-1: Match macOS Bundle `.lproj` order (zh-Hans / ja / en)
+    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["en-US", "ja-JP"]) == .en, "en-US + ja-JP resolves to .en matching macOS Bundle with en.lproj")
+    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["en-US", "zh-Hans-CN"]) == .en, "en-US + zh-Hans-CN resolves to .en matching macOS Bundle with en.lproj")
+    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["zh-Hant-TW", "ja-JP"]) == .zhHans, "zh-Hant-TW + ja-JP resolves to .zhHans")
+    expect(AppLanguageManager.resolve(preference: .system, preferredLanguages: ["ja-JP", "zh-Hans-CN"]) == .ja, "ja-JP + zh-Hans-CN resolves to .ja")
+
+    let jpDirectProbes = makeProbes(pepGcc: "JP", proxyMode: .directOrRouter)
+    let jpDirectSnap = SystemEnvironmentSnapshot(
+        hardwareModel: "Mac16,10", architecture: "Apple Silicon (arm64)", isAppleSilicon: true,
+        osVersionString: "Version 15.5 (Build 24F74)",
+        regionClass: .nativeOverseas(code: "J/A"),
+        sip: SIPStatusInfo(rawSummary: "Enabled", isEnabled: true, isCustom: false, kextSigningDisabled: false),
+        hasRegionSpoofKext: false, amfiBypassDetected: false, macGPS: nil,
+        detectedProxyClient: nil, detectedProxyAppName: nil, detectedProxyAppPath: nil,
+        primaryLanguage: "ja-JP", localeIdentifier: "ja_JP", systemRegionCode: "JP",
+        countrydPresent: true, countrydLocked: false, countrydCombined: [], countrydWiFi: ["JP"], countrydGeoIP: ["JP"],
+        geoServicesCountryCode: "JP", tileGroupStatus: .international,
+        eligibility: .empty, probes: jpDirectProbes
+    )
+    AppLanguageManager.withLanguage(.ja) {
+        let diagReport = CompanionPromptGenerator.diagnosticReport(snapshot: jpDirectSnap, appVersion: "1.2.1")
+        expect(!diagReport.contains("AS2516") && !diagReport.contains("Shibuya"), "JP direct diagnostic report omits home ASN")
+    }
+    // 3. P1-3: Non-CN local Japan Mac with empty countrydCombined does NOT trigger ai.step3 sudo GPS spoofing
+    let jpAIEval = ScenarioEvaluator.evaluate(.appleIntelligence, snapshot: jpDirectSnap, probesLoading: false)
+    expect(jpAIEval.steps[2].completed == true, "non-CN local Japan Mac passes ai.step3 when countrydCombined is empty")
+
+    // 4. P2-1: Cached Chinese probe & CDN labels re-localize dynamically on hot-switch to Japanese
+    AppLanguageManager.withLanguage(.ja) {
+        expect(ProbeOutcome.ok(detail: "连通").shortText == "接続OK", "cached zh ProbeOutcome .ok re-localizes to Japanese")
+        expect(ProbeOutcome.blocked(detail: "出口 HK（OpenAI 不支持）").shortText == "出口 HK（OpenAI 非対応）", "cached zh ChatGPT blocked text re-localizes to Japanese")
+        expect(AppleCDNRouteStatus.fastDirect(edgeLabel: "日本东京边缘", handshakeMs: 42).shortText == "日本・東京エッジ · 42ms", "cached zh CDN edge re-localizes to Japanese")
+        expect(ProbeOutcome.pending.shortText == "未診断", "Japanese mode displays idle probes as not tested")
+    }
+
+    // 5. P2-3: Japanese & English proxy rules emit localized comments while zh-Hans keeps byte-for-byte JS parity
+    let jaRules = ProxyRuleGenerator.generate(client: .clashYAML, scenarios: [.appleIntelligence], proxyGroup: "JP-Proxy", language: .ja)
+    expect(jaRules.contains("# MacOverseas · Clash Verge Rev") && jaRules.contains("システム AI デーモン") && !jaRules.contains("Mac解锁助手"), "Japanese Clash YAML rules use Japanese comments")
+    let enRules = ProxyRuleGenerator.generate(client: .clashYAML, scenarios: [.appleIntelligence, .chatgptExtension], proxyGroup: "US-Proxy", language: .en)
+    expect(enRules.contains("# MacOverseas · Clash Verge Rev") && enRules.contains("System AI daemons") && !enRules.contains("Mac解锁助手"), "English Clash YAML rules use English comments")
+
+    // 5b. English mode dynamic re-localization, reports, prompts, and zero CJK leakage
+    AppLanguageManager.withLanguage(.en) {
+        expect(ProbeOutcome.ok(detail: "连通").shortText == "Reachable", "cached zh ProbeOutcome .ok re-localizes to English")
+        expect(ProbeOutcome.blocked(detail: "出口 HK（OpenAI 不支持）").shortText == "Exit HK (Unsupported by OpenAI)", "cached zh ChatGPT blocked text re-localizes to English")
+        expect(AppleCDNRouteStatus.fastDirect(edgeLabel: "日本东京边缘", handshakeMs: 42).shortText == "Japan Tokyo Edge · 42ms", "cached zh CDN edge re-localizes to English")
+        let enSnap = makeSnapshot(region: .chinaMainland(code: "CH/A"), countrydCombined: ["CN"])
+        let enReport = CompanionPromptGenerator.diagnosticReport(snapshot: enSnap, appVersion: "1.2.3")
+        let enPrompt = CompanionPromptGenerator.aiDoItAllPrompt(snapshot: enSnap, focusScenario: .appleIntelligence, manualDoneIDs: [], appVersion: "1.2.3")
+        let hasCJK: (String) -> Bool = { text in
+            text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3040...0x30FF).contains($0.value) }
+        }
+        expect(!hasCJK(enReport), "English diagnostic report must contain zero CJK characters")
+        expect(!hasCJK(enPrompt), "English AI prompt must contain zero CJK characters")
+        expect(!hasCJK(enRules), "English proxy rules must contain zero CJK characters")
+    }
+
+    // 6. P2-4: Slow direct Japan hotel/cellular Wi-Fi does NOT false-positive as slowProxied
+    let jpHotelCDN = CompanionParsers.classifyAppleCDNProbe(
+        statusCode: 403,
+        headers: ["Via": "https/1.1 jpnrt1-edge-fx-001.ts.apple.com (acdn/29.17865)"],
+        handshakeMs: 480,
+        totalMs: 650,
+        fakeIP: false,
+        allowSlowProxyHeuristic: false
+    )
+    expect(jpHotelCDN.status.isFast && !jpHotelCDN.status.isSlowProxied, "slow direct Japan hotel Wi-Fi is never flagged as slowProxied")
+
+    // 7. P2-5: Apple News+ JP account info note (non-blocking) & macOS 15.1 en-JP device language gate
+    let jpNewsElig = EligibilitySnapshot(
+        greymatter: EligibilityDomainInfo(
+            domain: "OS_ELIGIBILITY_DOMAIN_GREYMATTER",
+            answer: 2,
+            status: ["OS_ELIGIBILITY_INPUT_DEVICE_LANGUAGE": 2, "OS_ELIGIBILITY_INPUT_SIRI_LANGUAGE": 3],
+            eligibleSiriLanguage: nil,
+            linwoodAvailability: nil
+        ),
+        americium: nil, foundationModels: nil, siriWithAppIntents: nil, personalQA: nil,
+        countryLocationCodes: ["JP"], countryLocationSetter: "countryd(1)",
+        iCloudCountryCode: "JP", appStoreCountryCode: "JP", billingCountryCode: "JP",
+        deviceLocaleInput: "JP", linwoodAvailabilityInput: nil
+    )
+    let jpNewsSnap = makeSnapshot(
+        region: .nativeOverseas(code: "J/A"),
+        primaryLanguage: "en-JP",
+        locale: "en_US",
+        regionCode: "US",
+        countrydCombined: ["JP"],
+        eligibility: jpNewsElig
+    )
+    let newsEval = ScenarioEvaluator.evaluate(.appleNews, snapshot: jpNewsSnap, probesLoading: false)
+    expect(newsEval.readiness == .ready && newsEval.checks.contains(where: { $0.status == .info && $0.value.contains("News+") }), "JP App Store shows non-blocking News+ subscription hint while keeping free News ready")
+    let enJPBlockedEval = ScenarioEvaluator.evaluate(.appleIntelligence, snapshot: jpNewsSnap, probesLoading: false)
+    expect(enJPBlockedEval.steps[1].completed == false, "en-JP explicitly rejected by GREYMATTER DEVICE_LANGUAGE==2 must fail step 2")
+}
+
+test("macOS 27.3 Qwen vs ChatGPT track detection (BEMBIDION / FOUNDATION_MODELS / gmsOptedInRegion)") {
+    // 1. Live macOS 27.3 RoW (ChatGPT) schema: GREYMATTER drops region/billing/location keys, BEMBIDION=2, FOUNDATION_MODELS=4, gms=RoW
+    let plistRoW: [String: Any] = [
+        "OS_ELIGIBILITY_DOMAIN_GREYMATTER": [
+            "os_eligibility_answer_t": 4,
+            "status": [
+                "OS_ELIGIBILITY_INPUT_DEVICE_CLASS": 3,
+                "OS_ELIGIBILITY_INPUT_DEVICE_LANGUAGE": 3,
+                "OS_ELIGIBILITY_INPUT_SIRI_LANGUAGE": 3,
+                "OS_ELIGIBILITY_INPUT_DEVICE_AND_SIRI_LANGUAGE_MATCH": 3,
+                "OS_ELIGIBILITY_INPUT_EXTERNAL_BOOT_DRIVE": 3,
+                "OS_ELIGIBILITY_INPUT_GENERATIVE_MODEL_SYSTEM": 3,
+                "OS_ELIGIBILITY_INPUT_SHARED_IPAD": 3,
+            ],
+        ],
+        "OS_ELIGIBILITY_DOMAIN_BEMBIDION": [
+            "os_eligibility_answer_t": 2,
+            "status": [
+                "OS_ELIGIBILITY_INPUT_COUNTRY_BILLING": 2,
+                "OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION": 3,
+                "OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE": 2,
+            ],
+        ],
+        "OS_ELIGIBILITY_DOMAIN_FOUNDATION_MODELS": [
+            "os_eligibility_answer_t": 4,
+            "status": [
+                "OS_ELIGIBILITY_INPUT_COUNTRY_BILLING": 3,
+                "OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION": 2,
+                "OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE": 3,
+            ],
+        ],
+    ]
+    let dataRoW = try! PropertyListSerialization.data(fromPropertyList: plistRoW, format: .binary, options: 0)
+    let elRoW = CompanionParsers.parseEligibility(eligibilityData: dataRoW, inputsData: nil, gmsOptedInRegion: "RoW")
+    expect(!elRoW.isChinaAITrackActive && !elRoW.isDeviceRegionBlockedByEligibility, "27.3 RoW state must NOT flag China track or device region block")
+    expect(elRoW.gmsOptedInRegion == "RoW", "gmsOptedInRegion preserved as RoW")
+
+    let rowSnap = SystemEnvironmentSnapshot(
+        hardwareModel: "Mac14,3", architecture: "Apple Silicon (arm64)", isAppleSilicon: true,
+        osVersionString: "Version 27.3 (Build 26C62)",
+        regionClass: .spoofedByKext(code: "LL/A"),
+        sip: SIPStatusInfo(rawSummary: "Custom", isEnabled: false, isCustom: true, kextSigningDisabled: true),
+        hasRegionSpoofKext: true, amfiBypassDetected: false, macGPS: nil,
+        detectedProxyClient: .clashYAML, detectedProxyAppName: "Clash Verge", detectedProxyAppPath: nil,
+        primaryLanguage: "zh-Hans-US", localeIdentifier: "zh-Hans_US", systemRegionCode: "US",
+        countrydPresent: true, countrydLocked: true, countrydCombined: ["US"], countrydWiFi: ["US"], countrydGeoIP: ["US"],
+        geoServicesCountryCode: "US", tileGroupStatus: .international,
+        eligibility: elRoW, probes: makeProbes()
+    )
+    let rowGptEval = ScenarioEvaluator.evaluate(.chatgptExtension, snapshot: rowSnap, probesLoading: false)
+    expect(rowGptEval.steps.count == 2 && rowGptEval.steps.first?.id == "gpt.step1", "RoW 27.3 keeps clean 2-step ChatGPT flow with zero extra bloat")
+    expect(CompanionPromptGenerator.diagnosticReport(snapshot: rowSnap, appVersion: "1.2.3").contains("AITrack=RoW"), "diagnostic report records RoW track")
+
+    // 2. macOS 27.3 CH/A Mac stuck on Qwen track: GREYMATTER=4 (China enabled), BEMBIDION=4 (DEVICE_REGION_CODE=3), FOUNDATION_MODELS=2, gms=CN
+    let plistCN: [String: Any] = [
+        "OS_ELIGIBILITY_DOMAIN_GREYMATTER": [
+            "os_eligibility_answer_t": 4,
+            "status": [
+                "OS_ELIGIBILITY_INPUT_DEVICE_CLASS": 3,
+                "OS_ELIGIBILITY_INPUT_DEVICE_LANGUAGE": 3,
+                "OS_ELIGIBILITY_INPUT_SIRI_LANGUAGE": 3,
+                "OS_ELIGIBILITY_INPUT_DEVICE_AND_SIRI_LANGUAGE_MATCH": 3,
+            ],
+        ],
+        "OS_ELIGIBILITY_DOMAIN_BEMBIDION": [
+            "os_eligibility_answer_t": 4,
+            "status": [
+                "OS_ELIGIBILITY_INPUT_COUNTRY_BILLING": 2,
+                "OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION": 3,
+                "OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE": 3,
+            ],
+        ],
+        "OS_ELIGIBILITY_DOMAIN_FOUNDATION_MODELS": [
+            "os_eligibility_answer_t": 2,
+            "status": [
+                "OS_ELIGIBILITY_INPUT_COUNTRY_BILLING": 3,
+                "OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION": 2,
+                "OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE": 2,
+            ],
+        ],
+    ]
+    let dataCN = try! PropertyListSerialization.data(fromPropertyList: plistCN, format: .binary, options: 0)
+    let elCN = CompanionParsers.parseEligibility(eligibilityData: dataCN, inputsData: nil, gmsOptedInRegion: "CN")
+    expect(elCN.isChinaPolicyActiveByEligibility && elCN.isChinaAITrackActive, "BEMBIDION=4 must detect China Qwen track even when GREYMATTER=4")
+    expect(elCN.isDeviceRegionBlockedByEligibility, "BEMBIDION DEVICE_REGION_CODE==3 must catch CH/A even after GREYMATTER dropped that input on 27.3")
+
+    // 3. CH/A 27.3 Mac with green US proxy must NOT false-pass ChatGPT extension; must prepend gpt.step0
+    let cnMacSnap = SystemEnvironmentSnapshot(
+        hardwareModel: "Mac14,3", architecture: "Apple Silicon (arm64)", isAppleSilicon: true,
+        osVersionString: "Version 27.3 (Build 26C62)",
+        regionClass: .chinaMainland(code: "CH/A"),
+        sip: SIPStatusInfo(rawSummary: "Enabled", isEnabled: true, isCustom: false, kextSigningDisabled: false),
+        hasRegionSpoofKext: false, amfiBypassDetected: false, macGPS: nil,
+        detectedProxyClient: .clashYAML, detectedProxyAppName: "Clash Verge", detectedProxyAppPath: nil,
+        primaryLanguage: "en-US", localeIdentifier: "en_US", systemRegionCode: "US",
+        countrydPresent: true, countrydLocked: true, countrydCombined: ["US"], countrydWiFi: ["US"], countrydGeoIP: ["US"],
+        geoServicesCountryCode: "US", tileGroupStatus: .international,
+        eligibility: elCN, probes: makeProbes()
+    )
+    let cnGptEval = ScenarioEvaluator.evaluate(.chatgptExtension, snapshot: cnMacSnap, probesLoading: false)
+    expect(cnGptEval.steps.first?.id == "gpt.step0" && cnGptEval.steps.first?.completed == false, "CH/A 27.3 Mac must prepend failing gpt.step0 to avoid Qwen false-green")
+    expect(cnGptEval.summary.contains("千问") && cnGptEval.summary.contains("ChatGPT"), "zh summary clearly explains Qwen -> ChatGPT switch")
+    expect(CompanionPromptGenerator.diagnosticReport(snapshot: cnMacSnap, appVersion: "1.2.3").contains("AITrack=CN(Qwen)"), "diagnostic report tags CN(Qwen)")
+
+    // 4. Already-spoofed LL/A Mac on 27.3 after OS upgrade with stale BEMBIDION=4 + GREYMATTER=4 -> Apple Intelligence Step 1 & ChatGPT Step 0 both block!
+    let staleSpoofedSnap = SystemEnvironmentSnapshot(
+        hardwareModel: "Mac14,3", architecture: "Apple Silicon (arm64)", isAppleSilicon: true,
+        osVersionString: "Version 27.3 (Build 26C62)",
+        regionClass: .spoofedByKext(code: "LL/A"),
+        sip: SIPStatusInfo(rawSummary: "Custom", isEnabled: false, isCustom: true, kextSigningDisabled: true),
+        hasRegionSpoofKext: true, amfiBypassDetected: false, macGPS: nil,
+        detectedProxyClient: .clashYAML, detectedProxyAppName: "Clash Verge", detectedProxyAppPath: nil,
+        primaryLanguage: "en-US", localeIdentifier: "en_US", systemRegionCode: "US",
+        countrydPresent: true, countrydLocked: true, countrydCombined: ["US"], countrydWiFi: ["US"], countrydGeoIP: ["US"],
+        geoServicesCountryCode: "US", tileGroupStatus: .international,
+        eligibility: EligibilitySnapshot(
+            greymatter: elCN.greymatter, americium: nil, foundationModels: elCN.foundationModels,
+            siriWithAppIntents: nil, personalQA: nil,
+            bembidion: EligibilityDomainInfo(domain: "OS_ELIGIBILITY_DOMAIN_BEMBIDION", answer: 4, status: ["OS_ELIGIBILITY_INPUT_COUNTRY_BILLING": 2, "OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION": 3, "OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE": 2], eligibleSiriLanguage: nil, linwoodAvailability: nil),
+            aiLabeling: nil, gmsOptedInRegion: "CN",
+            countryLocationCodes: ["CN"], countryLocationSetter: "countryd(1)",
+            iCloudCountryCode: "US", appStoreCountryCode: "US", billingCountryCode: "US",
+            deviceLocaleInput: "US", linwoodAvailabilityInput: nil
+        ),
+        probes: makeProbes(siri: .failed(detail: "offline"), pccRelay: .failed(detail: "offline"), proxyMode: .systemProxyOnly)
+    )
+    let staleAIEval = ScenarioEvaluator.evaluate(.appleIntelligence, snapshot: staleSpoofedSnap, probesLoading: false)
+    expect(staleAIEval.steps[0].completed == false, "spoofed LL/A Mac with stale BEMBIDION=4 must fail ai.step1 even when GREYMATTER=4 and proxy is off")
+
+    // 5. Overseas LL/A Mac with CN App Store + CN location triggers ChinaPolicy; US App Store + CN countryd does NOT
+    let overseasCNBillingSnap = makeSnapshot(
+        region: .nativeOverseas(code: "LL/A"),
+        countrydCombined: ["CN"],
+        eligibility: EligibilitySnapshot(
+            greymatter: elRoW.greymatter, americium: nil, foundationModels: nil, siriWithAppIntents: nil, personalQA: nil,
+            countryLocationCodes: ["CN"], countryLocationSetter: "countryd(1)",
+            iCloudCountryCode: "CN", appStoreCountryCode: "CN", billingCountryCode: "CN",
+            deviceLocaleInput: "CN", linwoodAvailabilityInput: nil
+        )
+    )
+    expect(overseasCNBillingSnap.isChinaAITrackBlockingChatGPT, "overseas Mac with CN billing + CN location matches ChinaPolicy right branch")
+    let overseasUSBillingCNLocSnap = makeSnapshot(region: .nativeOverseas(code: "LL/A"), countrydCombined: ["CN"])
+    expect(!overseasUSBillingCNLocSnap.isChinaAITrackBlockingChatGPT, "overseas Mac with US billing + CN location stays off ChinaPolicy")
+
+    // 6. Stale gmsOptedInRegion=CN after BEMBIDION already flipped to 2 -> detected as stale cache waiting on refresh/reboot
+    let staleGmsElig = CompanionParsers.parseEligibility(eligibilityData: dataRoW, inputsData: nil, gmsOptedInRegion: "CN")
+    expect(staleGmsElig.hasStaleChinaGmsCacheAfterEligibilityCleared && staleGmsElig.isChinaAITrackActive, "stale CN gmsOptedInRegion after eligibility cleared must be caught")
+}
+
+test("System Settings Qwen extension state parser & QwenBridge step2 guidance work accurately (zero sudo)") {
+    // 1. Missing both preference domains -> .unknown
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: nil, partnerSettings: nil) == .unknown,
+        "missing both Siri generative extension domains must yield .unknown"
+    )
+
+    // 2. Real macOS 27.3 CH/A state before enabling Qwen: isEnabled=0 + stale unavailable ChatGPT + snowflake enablementCount=0
+    let real273PartnerDisabled: [String: Any] = [
+        "AllLLMUISettings": [
+            "com.apple.openai.chatgpt": ["enablementCount": 1, "unavailable": true],
+            "com.apple.external.snowflake": ["enablementCount": 0, "unavailable": false],
+        ],
+        "isChina": true,
+        "selectedLLMId": "com.apple.openai.chatgpt",
+    ]
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: ["isEnabled": false], partnerSettings: real273PartnerDisabled) == .disabled,
+        "real macOS 27.3 disabled Qwen preference dump must resolve to .disabled"
+    )
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: ["isEnabled": true], partnerSettings: real273PartnerDisabled) == .disabled,
+        "stale unavailable ChatGPT with snowflake enablementCount=0 must still resolve to .disabled"
+    )
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: nil, partnerSettings: real273PartnerDisabled) == .disabled,
+        "partner domain with snowflake enablementCount=0 must resolve to .disabled even without assistant domain"
+    )
+
+    // 3. Enabled & signed-in Qwen on macOS 27.3
+    let real273PartnerEnabled: [String: Any] = [
+        "AllLLMUISettings": [
+            "com.apple.external.snowflake": ["enablementCount": 1, "unavailable": false],
+        ],
+        "isChina": true,
+        "selectedLLMId": "com.apple.external.snowflake",
+    ]
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: ["isEnabled": true], partnerSettings: real273PartnerEnabled) == .enabled,
+        "isEnabled=true with selected snowflake & enablementCount>=1 must resolve to .enabled"
+    )
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: nil, partnerSettings: real273PartnerEnabled) == .enabled,
+        "partner domain with selected snowflake & enablementCount>=1 resolves to .enabled when assistant domain absent"
+    )
+    expect(
+        CompanionParsers.parseSystemQwenExtensionState(assistantSettings: ["isEnabled": false], partnerSettings: real273PartnerEnabled) == .disabled,
+        "master isEnabled=false overrides partner history and resolves to .disabled"
+    )
+
+    // 4. ScenarioEvaluator ChatGPT/Qwen step2 adapts to QwenBridge + SystemQwenExtensionState
+    let gm273 = EligibilityDomainInfo(domain: "OS_ELIGIBILITY_DOMAIN_GREYMATTER", answer: 4, status: [:], eligibleSiriLanguage: "zh-CN", linwoodAvailability: nil)
+    let bemCN = EligibilityDomainInfo(domain: "OS_ELIGIBILITY_DOMAIN_BEMBIDION", answer: 4, status: ["OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE": 3], eligibleSiriLanguage: nil, linwoodAvailability: nil)
+    let cnElig = EligibilitySnapshot(
+        greymatter: gm273, americium: nil, foundationModels: nil, siriWithAppIntents: nil, personalQA: nil,
+        bembidion: bemCN, aiLabeling: nil, gmsOptedInRegion: "CN",
+        countryLocationCodes: ["CN"], countryLocationSetter: "countryd(1)",
+        iCloudCountryCode: "CN", appStoreCountryCode: "CN", billingCountryCode: "CN",
+        deviceLocaleInput: "CN", linwoodAvailabilityInput: nil
+    )
+    let healthyBridge = QwenBridgePublicStatus(
+        installed: true, running: true, pid: 1234, hostsActive: true, certTrusted: true,
+        provider: "openai", apiFormat: "openai_responses", baseURL: "https://api.openai.com/v1",
+        model: "gpt-5.4", hasAPIKey: true, imageMode: "follow_chat", imageBaseURL: "",
+        imageModel: "gpt-image-1", hasImageAPIKey: false,
+        enableChat: true, enableCompose: true, enableVision: true, enableImage: true,
+        enableWebSearch: true, enableAccountLabel: true, timeoutSeconds: 60, systemPrompt: "", updatedAt: 1797500000
+    )
+
+    let snapDisabled = makeSnapshot(region: .chinaMainland(code: "CH/A"), eligibility: cnElig, qwenBridge: healthyBridge, systemQwenExtension: .disabled)
+    let evDisabled = ScenarioEvaluator.evaluate(.chatgptExtension, snapshot: snapDisabled, probesLoading: false)
+    let step2Disabled = evDisabled.steps.first { $0.id == "gpt.step2" }!
+    expect(evDisabled.readiness == .needsSteps(remaining: 1) && step2Disabled.completed == false, "healthy bridge + disabled System Qwen must mark gpt.step2 incomplete")
+    expect(step2Disabled.title.contains("千问"), "gpt.step2 must switch to Qwen-specific title when QwenBridge is active")
+    if case .openSystemSettings(let actLabel, let actURL) = step2Disabled.primaryAction {
+        expect(actLabel.contains("千问") && actURL.contains("Siri-Settings"), "gpt.step2 primaryAction must open Siri Settings for Qwen")
+    } else {
+        expect(false, "gpt.step2 primaryAction must be openSystemSettings")
+    }
+    expect(CompanionPromptGenerator.diagnosticReport(snapshot: snapDisabled, appVersion: "test").contains("SystemQwen=disabled"), "diagnostic report must include SystemQwen=disabled")
+
+    let snapEnabled = makeSnapshot(region: .chinaMainland(code: "CH/A"), eligibility: cnElig, qwenBridge: healthyBridge, systemQwenExtension: .enabled)
+    let evEnabled = ScenarioEvaluator.evaluate(.chatgptExtension, snapshot: snapEnabled, probesLoading: false)
+    expect(evEnabled.readiness == .ready && evEnabled.steps.first(where: { $0.id == "gpt.step2" })?.completed == true, "healthy bridge + enabled System Qwen must auto-complete gpt.step2")
+    expect(CompanionPromptGenerator.diagnosticReport(snapshot: snapEnabled, appVersion: "test").contains("SystemQwen=enabled"), "diagnostic report must include SystemQwen=enabled")
+
+    // 5. Zero-sudo installed helper outdated SHA-256 detection & diagnostic report flag
+    let tmpHelper = FileManager.default.temporaryDirectory.appendingPathComponent("macoverseas-helper-sha-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmpHelper) }
+    try! Data("hello-helper".utf8).write(to: tmpHelper)
+    // SHA-256 of "hello-helper"
+    let shaProc = Process()
+    let shaPipe = Pipe()
+    shaProc.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+    shaProc.arguments = ["-a", "256", tmpHelper.path]
+    shaProc.standardOutput = shaPipe
+    try! shaProc.run()
+    let exactSHA = String(decoding: shaPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: " ").first.map(String.init) ?? ""
+    shaProc.waitUntilExit()
+    expect(!LocalSystemInspector.isInstalledQwenBridgeHelperOutdated(installedPath: tmpHelper.path, expectedSHA256: exactSHA), "matching helper SHA-256 must not be marked outdated")
+    expect(LocalSystemInspector.isInstalledQwenBridgeHelperOutdated(installedPath: tmpHelper.path, expectedSHA256: String(repeating: "a", count: 64)), "mismatched helper SHA-256 must be marked outdated")
+    expect(LocalSystemInspector.isInstalledQwenBridgeHelperOutdated(installedPath: tmpHelper.path + ".missing", expectedSHA256: exactSHA), "missing installed helper must be marked outdated")
+    expect(!LocalSystemInspector.isInstalledQwenBridgeHelperOutdated(installedPath: tmpHelper.path, expectedSHA256: nil), "nil expected SHA-256 must gracefully return false")
+    let outdatedSnap = makeSnapshot(region: .chinaMainland(code: "CH/A"), eligibility: cnElig, qwenBridge: healthyBridge, systemQwenExtension: .enabled, qwenBridgeHelperOutdated: true)
+    expect(CompanionPromptGenerator.diagnosticReport(snapshot: outdatedSnap, appVersion: "test").contains("HelperOutdated=true"), "diagnostic report must flag HelperOutdated=true")
+}
+
+test("Apple News enforces US/GB/CA/AU exit region, idle states localize, and rules.json exposes titleEn SSOT") {
+    // Non-supported country direct exit (e.g. JP, DE, SG) must NOT pass Apple News step 2
+    for unsupportedExit in ["JP", "DE", "HK", "TW", "KR", "SG"] {
+        let snap = makeSnapshot(
+            region: .nativeOverseas(code: "J/A"),
+            locale: "en_US",
+            regionCode: "US",
+            countrydCombined: ["US"],
+            probes: makeProbes(pepGcc: unsupportedExit, proxyMode: .tunActive)
+        )
+        let ev = ScenarioEvaluator.evaluate(.appleNews, snapshot: snap, probesLoading: false)
+        expect(ev.readiness == .needsSteps(remaining: 1), "Apple News must require US/GB/CA/AU exit instead of passing \(unsupportedExit)")
+        expect(ev.steps[0].completed == true && ev.steps[1].completed == false, "Apple News step 2 fails on \(unsupportedExit) exit")
+    }
+    // Supported exits (US, GB, CA, AU) must pass Apple News step 2
+    for supportedExit in ["US", "GB", "CA", "AU"] {
+        let snap = makeSnapshot(
+            region: .nativeOverseas(code: "J/A"),
+            locale: "en_US",
+            regionCode: "US",
+            countrydCombined: ["US"],
+            probes: makeProbes(pepGcc: supportedExit, proxyMode: .tunActive)
+        )
+        let ev = ScenarioEvaluator.evaluate(.appleNews, snapshot: snap, probesLoading: false)
+        expect(ev.readiness == .ready, "Apple News must pass on supported exit \(supportedExit)")
+    }
+
+    // Localized labels for probes that have not been run.
+    AppLanguageManager.withLanguage(.zhHans) {
+        expect(ProbeOutcome.pending.shortText == "未检测", "Chinese mode displays idle probes as not tested")
+    }
+    AppLanguageManager.withLanguage(.ja) {
+        expect(ProbeOutcome.pending.shortText == "未診断", "Japanese idle probe label")
+    }
+    AppLanguageManager.withLanguage(.en) {
+        expect(ProbeOutcome.pending.shortText == "Not tested", "English idle probe label")
+    }
+
+    // SharedRuleCatalog exposes non-empty English titles from rules.json SSOT
+    expect(!SharedRuleCatalog.sections.isEmpty, "SharedRuleCatalog has sections")
+    for sec in SharedRuleCatalog.sections {
+        expect(!sec.titleEn.isEmpty, "section \(sec.id) has non-empty titleEn")
+        let enOut = ProxyRuleGenerator.generate(client: .clashYAML, scenarios: Array(sec.scenarios), proxyGroup: "US-Proxy", language: .en)
+        expect(enOut.contains(sec.titleEn), "English Clash rules include SSOT titleEn for \(sec.id)")
+    }
+}
+
+test("Apple News proxy rules include exact gateway.icloud.com and full News API domains without hijacking iCloud CN or non-News scenarios") {
+    let requiredNewsRules = [
+        "DOMAIN,gateway.icloud.com,US-Proxy",
+        "DOMAIN-SUFFIX,ls.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-edge.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-todayconfig-edge.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-client.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-client-search.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-events.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-sports-events.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news-assets.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,news.apple.com,US-Proxy",
+        "DOMAIN-SUFFIX,apple.news,US-Proxy",
+    ]
+    for client in ProxyClientKind.allCases {
+        let out = ProxyRuleGenerator.generate(client: client, scenarios: [.appleNews], proxyGroup: "US-Proxy")
+        for rule in requiredNewsRules {
+            expect(out.contains(rule), "\(client.rawValue) Apple News rules include \(rule)")
+        }
+        expect(!out.contains("DOMAIN-SUFFIX,icloud.com"), "\(client.rawValue) Apple News rules must not wildcard icloud.com")
+        expect(!out.contains("icloud.com.cn"), "\(client.rawValue) Apple News rules must not route Chinese iCloud (.com.cn)")
+    }
+    let aiOnlyOut = ProxyRuleGenerator.generate(client: .clashYAML, scenarios: [.appleIntelligence], proxyGroup: "US-Proxy")
+    expect(!aiOnlyOut.contains("gateway.icloud.com"), "gateway.icloud.com stays scoped to apple_news rules only")
+
+    for lang in AppLanguage.allCases {
+        AppLanguageManager.withLanguage(lang) {
+            let snap = makeSnapshot(locale: "en_US", regionCode: "US", countrydCombined: ["US"], probes: makeProbes(pepGcc: "CN", proxyMode: .tunActive))
+            let ev = ScenarioEvaluator.evaluate(.appleNews, snapshot: snap, probesLoading: false)
+            expect(ev.pitfalls.contains { $0.contains("Feed Unavailable") && $0.contains("gateway.icloud.com") }, "Apple News pitfall mentions Feed Unavailable and gateway.icloud.com in \(lang.rawValue)")
+            expect(ev.checks.contains { ($0.hint ?? "").contains("gateway.icloud.com") }, "Apple News pep/gcc hint mentions gateway.icloud.com in \(lang.rawValue)")
+        }
     }
 }
 

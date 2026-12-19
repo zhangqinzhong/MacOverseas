@@ -32,6 +32,23 @@ extension ScenarioID {
     }
 }
 
+extension LaunchpadTileID {
+    var launchIcon: NSImage {
+        if let scenario { return scenario.launchIcon }
+        if let url = Bundle.main.url(forResource: "icon-multi-ai-bridge", withExtension: "png"), let bundled = NSImage(contentsOf: url) {
+            return bundled
+        }
+        let glyph = NSImage(systemSymbolName: "bolt.shield.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.white]))
+        return NSImage(size: NSSize(width: 68, height: 68), flipped: false) { _ in
+            NSColor.systemIndigo.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 56, height: 56), xRadius: 13, yRadius: 13).fill()
+            glyph?.draw(in: NSRect(x: 18, y: 18, width: 32, height: 32))
+            return true
+        }
+    }
+}
+
 extension NSView {
     func pinEdges(to parent: NSView) {
         translatesAutoresizingMaskIntoConstraints = false
@@ -278,7 +295,7 @@ final class LaunchActionButton: NSButton {
 }
 
 final class LaunchTileButton: NSButton {
-    private let scenario: ScenarioID
+    let tileID: LaunchpadTileID
     private let iconView = NSImageView()
     private let statusRow = FlippedView()
     private let sheen = NSView()
@@ -294,11 +311,11 @@ final class LaunchTileButton: NSButton {
 
     override var isFlipped: Bool { true }
 
-    init(_ scenario: ScenarioID, index: Int, action: @escaping () -> Void) {
-        self.scenario = scenario
+    init(_ tileID: LaunchpadTileID, index: Int, action: @escaping () -> Void) {
+        self.tileID = tileID
         self.onClick = action
         self.phase = Double(index) * 0.085
-        self.nameField = NSTextField(labelWithString: scenario.tileCaption)
+        self.nameField = NSTextField(labelWithString: tileID.tileCaption)
         super.init(frame: NSRect(x: 0, y: 0, width: 132, height: 122))
         let buttonCell = LaunchButtonCell(textCell: "")
         buttonCell.highlightChanged = { [weak self] in self?.updateMaterial() }
@@ -315,7 +332,7 @@ final class LaunchTileButton: NSButton {
         sheen.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.045).cgColor
         iconView.wantsLayer = true
         statusRow.wantsLayer = true
-        iconView.image = scenario.launchIcon
+        iconView.image = tileID.launchIcon
         iconView.imageScaling = .scaleProportionallyUpOrDown
         nameField.alignment = .center
         nameField.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -367,13 +384,15 @@ final class LaunchTileButton: NSButton {
         let symbol: String
         let color: NSColor
         switch next {
-        case .available: (symbol, color) = ("checkmark", .systemGreen)
-        case .remaining, .confirm: (symbol, color) = ("circle.fill", .systemOrange)
         case .needsNetwork: (symbol, color) = ("network", .systemBlue)
         case .unknownEligibility, .needsAppleIntelligence: (symbol, color) = ("questionmark.circle", .systemOrange)
+        case .available, .bridgeRunning: (symbol, color) = ("checkmark", .systemGreen)
+        case .remaining, .confirm, .bridgeStopped, .bridgeNeedsUpgrade, .bridgeNeedsQwen: (symbol, color) = ("circle.fill", .systemOrange)
         case .checking: (symbol, color) = ("ellipsis", .secondaryLabelColor)
-        case .unsupported: (symbol, color) = ("minus.circle", .secondaryLabelColor)
+        case .unsupported, .bridgeOSOnly: (symbol, color) = ("minus.circle", .secondaryLabelColor)
+        case .bridgeNotNeeded: (symbol, color) = ("checkmark", .secondaryLabelColor)
         case .recovery: (symbol, color) = ("arrow.counterclockwise", .controlAccentColor)
+        case .bridgeReady: (symbol, color) = ("bolt.fill", .controlAccentColor)
         }
         mark.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: symbol == "circle.fill" ? 6.5 : 10, weight: .bold))
@@ -396,8 +415,8 @@ final class LaunchTileButton: NSButton {
     }
 
     func refreshLocalization() {
-        nameField.stringValue = scenario.tileCaption
-        toolTip = scenario.tileCaption
+        nameField.stringValue = tileID.tileCaption
+        toolTip = tileID.tileCaption
         if let current = status {
             statusField.stringValue = current.label
             setAccessibilityLabel("\(nameField.stringValue)，\(current.label)")
@@ -520,7 +539,7 @@ final class GlassModalOverlay: NSView {
         ])
         body.pinEdges(to: panel.contentContainer)
         if allowDismiss {
-            let close = LaunchActionButton(L("关闭", ja: "閉じる"), symbol: "xmark", iconOnly: true) { _ in dismiss() }
+            let close = LaunchActionButton(L("关闭", ja: "閉じる", en: "Close"), symbol: "xmark", iconOnly: true) { _ in dismiss() }
             close.keyEquivalent = "\u{1b}"
             body.place(close, width - 43, 10, 31, 28)
         }
@@ -576,11 +595,21 @@ final class GlassModalOverlay: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-func makeChoiceTile(_ title: String, symbol: String, primary: Bool, action: @escaping (NSButton) -> Void) -> NSButton {
-    let button = LaunchActionButton(title, symbol: symbol, primary: primary, action: action)
-    button.font = .systemFont(ofSize: 14, weight: .semibold)
+func makeChoiceTile(
+    _ title: String,
+    symbol: String,
+    primary: Bool,
+    symbolTint: NSColor? = nil,
+    action: @escaping (NSButton) -> Void
+) -> NSButton {
+    let button = LaunchActionButton(title, symbol: symbol, symbolTint: symbolTint, primary: primary, action: action)
+    button.font = .systemFont(ofSize: 13.5, weight: .semibold)
     button.imagePosition = .imageAbove
+    var cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
+    if !primary, let symbolTint {
+        cfg = cfg.applying(.init(paletteColors: [symbolTint]))
+    }
     button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 28, weight: .medium))
+        .withSymbolConfiguration(cfg)
     return button
 }
