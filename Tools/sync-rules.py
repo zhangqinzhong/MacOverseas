@@ -30,7 +30,8 @@ def main() -> None:
         "  globalThis.MAC_OVERSEAS_RULES_SHA256 = MAC_OVERSEAS_RULES_SHA256;\n"
         "}\n"
     )
-    JS_OUT.write_text(js_content, encoding="utf-8")
+    if not JS_OUT.exists() or JS_OUT.read_text(encoding="utf-8") != js_content:
+        JS_OUT.write_text(js_content, encoding="utf-8")
 
     # 2. Sources/GeneratedRules.swift
     lines = [
@@ -46,6 +47,8 @@ def main() -> None:
         "struct RuleSectionSpec: Equatable {",
         "    let id: String",
         "    let title: String",
+        "    let titleJa: String",
+        "    let titleEn: String",
         "    let scenarios: Set<ScenarioID>",
         "    let rules: [RuleEntrySpec]",
         "}",
@@ -56,9 +59,13 @@ def main() -> None:
     ]
     for sec in data["sections"]:
         sc_list = ", ".join(f'ScenarioID(rawValue: {swift_str(s)})!' for s in sec["scenarios"])
+        title_ja = sec.get("titleJa", sec["title"])
+        title_en = sec.get("titleEn", sec["title"])
         lines.append("        RuleSectionSpec(")
         lines.append(f"            id: {swift_str(sec['id'])},")
         lines.append(f"            title: {swift_str(sec['title'])},")
+        lines.append(f"            titleJa: {swift_str(title_ja)},")
+        lines.append(f"            titleEn: {swift_str(title_en)},")
         lines.append(f"            scenarios: [{sc_list}],")
         lines.append("            rules: [")
         for r in sec["rules"]:
@@ -73,7 +80,10 @@ def main() -> None:
     lines.append(f"    static let mihomoFakeIPFilter: [String] = [{fip}]")
     lines.append("}")
     lines.append("")
-    SWIFT_OUT.write_text("\n".join(lines), encoding="utf-8")
+    # Identical rules may be in use by another build. Preserve the file timestamp.
+    swift_content = "\n".join(lines)
+    if not SWIFT_OUT.exists() or SWIFT_OUT.read_text(encoding="utf-8") != swift_content:
+        SWIFT_OUT.write_text(swift_content, encoding="utf-8")
     print(f"Synced rules.json (sha256={sha256[:12]}...) -> GeneratedRules.swift & docs/rules.generated.js")
 
 

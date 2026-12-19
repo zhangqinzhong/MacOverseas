@@ -21,7 +21,7 @@ const SCENARIOS = [
     id: "apple_news",
     title: "Apple News & News+",
     short: "美/英/加/澳区新闻聚合，可保留中文系统界面",
-    gates: "内置一键美区定位（或 MacGPS）+ 锁定 countryd + 系统地区 US/GB/CA/AU + 代理放行",
+    gates: "内置一键美区定位（或 MacGPS）+ 锁定 countryd + 系统地区与出口为 US/GB/CA/AU，代理覆盖 gateway.icloud.com 和 News API",
     macgps: "已内置（可选 MacGPS）",
     sip: "无需关闭 SIP",
     sipRequiredForCH: false,
@@ -205,9 +205,7 @@ function buildSteps() {
       id: "web.sip",
       title: "国行前置：用 enableMacosAI 伪装设备区码（LL/A）",
       doneSummary: "已伪装区码",
-      desc: "仅 Apple Silicon（M1+）国行 CH/A 需要。先备份 → 进恢复模式勾选「降低安全性 → 允许第三方内核扩展」→ 同一次恢复模式终端运行 <code>csrutil enable --without kext</code> → 重启后运行 <code>sudo ./install.sh</code> 并在隐私与安全性点击允许重启。",
-      links: [{ label: "打开 enableMacosAI", href: "https://github.com/SkyBlue997/enableMacosAI" }],
-      cmd: "sudo ./install.sh status && sudo ./install.sh pcc",
+      desc: "仅部分国行 Apple 芯片机型需要。此扩展以内核权限运行并配置开机加载。请先备份，再按纯净版应用内的提示核对启动安全性和 SIP 要求。卸载后需在恢复环境中手动还原安全设置。",
     });
   } else if (wantsAI && isSpoofed) {
     steps.push({
@@ -251,7 +249,6 @@ function buildSteps() {
       title: "一键海外定位并锁定 countryd（软件已内置，亦可用 MacGPS 自由选点）",
       doneSummary: "海外定位与 countryd 已就绪",
       desc: `直接在 <strong>Mac外区伴侣 App</strong> 内点击一键海外定位即可自动锁定 <code>countryCodeCache.plist</code> 抵御国内 Wi-Fi 干扰（与 <strong>MacGPS</strong> 备份互通）；${extra}`,
-      links: [{ label: "下载伴侣 App", href: "https://github.com/yushu-ing/MacOverseas/releases/latest" }, { label: "配套 MacGPS", href: "https://github.com/chuupiAye/macgps/releases" }],
     });
   }
 
@@ -316,14 +313,12 @@ function buildAIPrompt() {
     ...(todoLines.length ? todoLines : ["- 全部已完成，如使用仍有异常请帮我排查网络分流与账号地区"]),
     "",
     "### 请这样帮我操作（零门槛交互）",
-    "1. 先运行只读核查（了解我的真实现状再动手）：",
+    "1. 先在本机只读核查，联网检测须另行征得同意。",
     "   - ioreg -ard1 -c IOPlatformExpertDevice | plutil -p - | grep region-info",
     "   - sw_vers && uname -m && defaults read -g AppleLanguages | head -n 4 && defaults read -g AppleLocale",
     "   - csrutil status; nvram boot-args 2>/dev/null || true",
     "   - ls -lO /private/var/db/com.apple.countryd/countryCodeCache.plist 2>&1",
-    "   - curl -sS --max-time 6 https://gspe1-ssl.ls.apple.com/pep/gcc && echo",
     "   - scutil --proxy && scutil <<< 'show State:/Network/Global/IPv4'",
-    "   - curl -sS --max-time 6 https://chatgpt.com/cdn-cgi/trace | grep -E '^(loc|colo)='",
     "2. 能你代劳的请先备份再经我同意直接改好：自动查找我本机代理软件的真实配置文件与真实节点分组名，置顶相关域名/进程并确认开启 TUN（Surge 只开增强模式、关闭系统代理），彻底关闭旧版 wloc 残留的 Apple MITM；Mihomo fake-ip-filter 请用 '+.' 前缀。",
     "3. 必须我本人点的（输密码、登录外区 ID、进恢复模式、重启 Mac）：用最简短的 1-2-3 步大白话告诉我点哪里，等我回「好了」再做下一步。",
     "4. 安全红线：严禁删除 /var/db/mac-location-preferences-probe/；遇 32001 限流勿连点；所有修改前先备份并向我确认。",

@@ -1,206 +1,43 @@
-<div align="center">
+# MacOverseas クリーン版 1.3.0
 
-<img src="assets/icon.png" alt="MacOverseas アプリアイコン" width="96" />
+[简体中文](README.md) · [English](README.en.md) · [変更履歴](CHANGELOG.md)
 
-# MacOverseas（Mac外区伴侣）
+macOS 13 以降で使える地域設定と診断のためのアプリです。Apple Intelligence、ChatGPT 拡張、Apple News、海外版マップ、Spotlight と天気、iCloud+ プライベートリレー、TV とメディア、安全な復元に対応します。Apple Intelligence と ChatGPT 拡張には Apple シリコンと対応 OS が必要です。実際の利用可否はアカウント、回線、サービス側の判定にも依存します。
 
-<p>
-  <a href="README.md">简体中文</a> · <b>日本語</b>
-</p>
+## 診断とプライバシー
 
-**Mac 向けのネイティブ Apple クロスリージョン診断＆海外機能アンロックランチャー。**
+起動時、アプリへの復帰時、本体の再確認時はローカル情報だけを確認します。回線未診断は接続失敗を意味しません。回線診断で「診断を開始」を押すと、その回だけ次の 9 件に HTTPS で接続します。
 
-起動時はパスワード不要の読み取り専用診断 · クロスリージョン位置・地域コード解除エンジン内蔵 · ネイティブ Liquid Glass UI · 简体中文 / 日本語 対応  
-Apple シリコン（M シリーズ）＆ Intel Mac 両対応 · macOS 13 以降対応（macOS 26 以降は Liquid Glass を自動有効化）  
-<sub>※ <b>Siri AI / Apple Intelligence</b> および <b>ChatGPT 拡張機能</b>は Apple のハードウェア要件により <b>Apple シリコン（M シリーズ）限定</b>です。Intel Mac では有効化できず、Apple News・海外版マップ等の SIP 不要なその他 6 機能のみ対応します。</sub>
+- 地域判定は `gspe1-ssl.ls.apple.com/pep/gcc` への GET です。
+- 位置情報とマップの確認に `gs-loc.apple.com`、`gspe19-ssl.ls.apple.com`、`gspe21-ssl.ls.apple.com` へ HEAD を送ります。
+- Siri、PCC、プライベートリレー、モデル配信の確認に `guzzoni.apple.com`、`apple-relay.cloudflare.com`、`apple-relay.fastly-edge.com`、`mask-api.icloud.com`、`updates.cdn-apple.com` へ HEAD を送ります。
+- ChatGPT の診断を選んだ場合のみ `chatgpt.com/cdn-cgi/trace` に GET を追加し、地域コードだけを読み取ります。ChatGPT の画面からは選択済みになります。開始前にキャンセルできます。
 
-<p>
-  <img src="https://img.shields.io/badge/macOS-13%2B%20%7C%20Liquid%20Glass%2026%2B-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
-  <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-2563EB?style=flat-square" alt="Universal 2" />
-  <img src="https://img.shields.io/badge/Version-v1.2.0-EA580C?style=flat-square" alt="Version v1.2.0" />
-  <img src="https://img.shields.io/badge/Languages-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20%7C%20%E6%97%A5%E6%9C%AC%E8%AA%9E-7C3AED?style=flat-square" alt="Languages 简体中文 | 日本語" />
-  <img src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-16A34A?style=flat-square" alt="License" />
-</p>
+システムのプロキシ設定と一時セッションを使用します。HTTP リダイレクトを追跡せず、Cookie や認証情報を保存しません。Fake-IP 判定では上記の Siri、Cloudflare 中継、モデル配信のドメインをシステム DNS で照会します。接続先には出口 IP、DNS には照会名が伝わります。OS や別のアプリの通信はそれぞれの設定に従います。
 
-<p>
-  <a href="https://github.com/yushu-ing/MacOverseas/releases/download/v1.2.0/MacOverseas-1.2.0-macOS-Universal.dmg"><img src="assets/btn-download.png" alt="最新リリース v1.2.0 をダウンロード (Universal 2 DMG)" width="368" /></a>
-</p>
+診断文はプレビューしてから手動でコピーできます。機種、OS、アカウントの地域、プロキシ名などを共有してよいか確認してください。自動送信、自動貼り付け、診断ファイルの自動保存は行いません。旧版のキャッシュは消去されません。
 
-<br />
+## Siri のモデル選択
 
-[📦 全リリース / ZIP](https://github.com/yushu-ing/MacOverseas/releases) · [💬 フィードバック](#フィードバックお問い合わせ) · [✨ 8 つの対応シナリオ](#対応する-8-つの海外機能シナリオ) · [🚀 使い方](#使い方) · [🛡 権限とプライバシー](#権限の範囲リスクおよびプライバシー開示)
+中国本土向けの Qwen に対応する macOS 27.3 以降の Apple シリコン Mac で利用できます。通常の診断では無効です。キーの入力だけでは通信しません。モデルの更新と接続テストでは指定した API にアクセスします。
 
-<p>
-  <a href="https://yushu.ing"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/yushu.svg#dark" /><img
-    src="assets/studio/yushu.svg" width="24%" height="76" alt="宇数工作室 · 公式サイト yushu.ing" /></picture></a><a href="assets/qr-wechat.png"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/wechat.svg#dark" /><img
-    src="assets/studio/wechat.svg" width="19%" height="76" alt="WeChat · 小宇黑科技の QR コード" /></picture></a><a href="https://space.bilibili.com/82363089"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/bilibili.svg#dark" /><img
-    src="assets/studio/bilibili.svg" width="19%" height="76" alt="Bilibili · 小宇Boi" /></picture></a><a href="https://x.com/xiaoyuboi"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/x.svg#dark" /><img
-    src="assets/studio/x.svg" width="19%" height="76" alt="X · @xiaoyuboi" /></picture></a><a href="https://github.com/yushu-ing/.github/blob/main/profile/QQ.md"><picture><source
-    media="(prefers-color-scheme: dark)" srcset="assets/studio/qq.svg#dark" /><img
-    src="assets/studio/qq.svg" width="19%" height="76" alt="QQ · 番号をコピー、またはチャンネルに参加" /></picture></a>
-</p>
+有効化を承認すると、ローカル証明書、hosts の変更、バックグラウンドサービスを利用し、対象のテキストや画像を選択した API に送信します。設定ファイルにはキーが平文で保存され、root のみ読み書きできます。ユーザー用の別のキーキャッシュは作成しません。画像サービスが異なる場合は専用のキーが必要です。削除前に上部の「安全な復元」で停止・削除してください。[接続先と保存場所の一覧](README.md#siri-使用任何模型)
 
-<img src="assets/preview-home-ja.png" alt="MacOverseas メイン画面：すべて準備完了・ツールバー中/日切替と 8 つの海外 Apple 機能" width="760" />
+## インストールと復元
 
-</div>
+アプリ名と識別子は従来版と同じです。同じ場所にインストールすると従来版を置き換え、設定を引き継ぎます。既存のドライバはそのまま残ります。位置情報のバックアップは MacGPS と共通の `/var/db/mac-location-preferences-probe/` です。
 
-## フィードバック・お問い合わせ
+通常の診断には管理者権限は不要です。中国本土向けモデルの地域を LL/A に変更する RegionSpoof は、起動時にカーネル権限で動作します。導入には起動セキュリティと SIP の署名制限の変更が伴います。システムの安定性や iOS アプリの動作に影響が出る可能性があります。事前にバックアップし、削除時はアプリから位置情報を復元して拡張を削除した後、再起動し、復旧環境で元のセキュリティ設定に戻してください。
 
-不具合の報告、誤検知のフィードバック、機能要望は **GitHub Issue**（再現手順や匿名化診断レポートの添付に最適）または **X（`@xiaoyuboi`）**、QQ チャンネル、WeChat 公式アカウントからお気軽にご連絡ください：
+## ビルド
 
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/qr-wechat.png" alt="WeChat 公式アカウント QR" width="148" /><br />
-      <b>WeChat 公式アカウント</b><br />
-      <sub>スキャンしてフォロー・メッセージ相談</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/qr-qq-channel.png" alt="QQ チャンネル QR：小宇黑科技" width="148" /><br />
-      <b>QQ チャンネル</b><br />
-      <sub>小宇黑科技 · ID <code>XiaoyuBoi001</code></sub>
-    </td>
-    <td align="center" width="34%">
-      <b>オンライン窓口（推奨）</b><br /><br />
-      <a href="https://github.com/yushu-ing/MacOverseas/issues"><img src="https://img.shields.io/badge/GitHub-Issue%20%E3%82%92%E6%8A%95%E7%A8%BF-2563EB?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Issue を投稿" /></a><br /><br />
-      <a href="https://x.com/xiaoyuboi"><img src="https://img.shields.io/badge/Follow-@xiaoyuboi-111827?style=for-the-badge&logo=x&logoColor=white" alt="X @xiaoyuboi" /></a><br /><br />
-      <sub>バグ報告・要望追跡・最新情報</sub>
-    </td>
-  </tr>
-</table>
+Xcode、Kernel.framework のヘッダを含む macOS SDK、Python 3 が必要です。
 
-> [!IMPORTANT]
-> **初回起動時に「壊れているため開けません」または「開発元を検証できません」と表示された場合**  
-> 本アプリは無料オープンソースで、Ad-hoc ローカル署名を採用しています（有料の Apple 公証未取得のため Gatekeeper にブロックされます）。**macOS 15 以降は右クリック「開く」だけでは解除できない**ため、以下のいずれかを初回のみ実行してください：
-> - **方法 1（ターミナル 1 行・最速）**：`Mac外区伴侣.app` を「アプリケーション」フォルダへドラッグ後、ターミナルで次を実行：
->   ```sh
->   xattr -dr com.apple.quarantine /Applications/Mac外区伴侣.app
->   ```
-> - **方法 2（システム設定）**：一度ダブルクリックして「完了」を押し、**システム設定 → プライバシーとセキュリティ** の最下部にある **「このまま開く」**（または **「許可」**）をクリックしてパスワード承認します。
-> - **上書きアップデート時の注意**：デスクトップ AI 向け「自動 ⌘V 貼り付け」をお使いの場合、新バージョンへ上書き後に **プライバシーとセキュリティ → アクセシビリティ** でチェックを外して再度オンにしてください。
-
----
-
-## 画面プレビュー
-
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/preview-purity.png" alt="ネットワーク清浄度 6 軸診断と 13% 停止対策" width="100%" /><br />
-      <sub><b>ネットワーク清浄度 6 軸診断（⌘K）</b><br />出口一致 · リーク検知 · 13% 停止対策</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/preview-rollback.png" alt="安全な復元と macOS アップデート準備" width="100%" /><br />
-      <sub><b>安全な復元・OS 更新準備（⌘8）</b><br />位置/国コード復元 · 地域コード拡張の削除</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/preview-macgps.png" alt="ツールバーの MacGPS 連携カード" width="100%" /><br />
-      <sub><b>MacGPS 連携（⌘L）</b><br />地図で自由選択 · 同一バックアップを共有</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-## 対応する 8 つの海外機能シナリオ
-
-Apple News や海外版マップのために誤って SIP を無効化したり、Siri を壊しやすい旧式の `wloc` MITM 証明書に悩まされる必要はもうありません：
-
-| シナリオ | システム要件 | 主な仕組み | SIP 無効化は？ |
-|---|---|---|---|
-| **Siri AI / Apple Intelligence** | **Apple シリコン限定（Intel 不可）** + **macOS 15.1+**（日本語 / 中国語は **15.4+**） | 中国本土版 `CH/A` は内蔵 `enableMacosAI` で `LL/A` 偽装 + 内蔵海外位置ロック + 海外 Apple Account + プロキシ TUN/PCC | 中国本土版のみ一部調整（海外版は不要） |
-| **Siri ChatGPT 拡張機能** | **Apple シリコン限定（Intel 不可）** + **macOS 15.2+** | Apple Intelligence 前提 + OpenAI 対応地域ノード（香港・中国本土を回避）+ プロセス TUN 経由 | 同上 |
-| **Apple News & News+** | macOS 13+ | 内蔵エンジンで米国位置＆地域へワンクリック切替（日本語/中国語 UI 維持）+ プロキシ通過 | **SIP 無効化不要** |
-| **海外版 Apple マップ & 3D** | macOS 13+ | 内蔵エンジンでサンフランシスコへ切替し海外サーバー・3D 建築・Look Around・海外乗換を有効化（高徳ロゴ除去） | **SIP 無効化不要** |
-| **Spotlight 検索 & 海外天気** | macOS 13+ | システム地域と `countryd` を海外へ切替 + `*.smoot.apple.com` を海外プロキシ経由 | **SIP 無効化不要** |
-| **iCloud+ プライベートリレー** | macOS 13+ | 非中国本土（非 GCBD）の海外 iCloud+ メインアカウント + `mask.icloud.com` / `*.apple-dns.net` 通過 | **SIP 無効化不要** |
-| **TV+ / ブック / Podcast / Music** | macOS 13+ | 「メディアと購入」のみ海外 Apple Account へ切替（メイン iCloud は維持・90 日制限に注意） | **SIP 無効化不要** |
-| **安全な復元 & OS 更新準備** | macOS 13+ | macOS / Beta 更新前に位置設定・国コード・マップキャッシュ・地域コード拡張をワンクリック復元 | **SIP 無効化不要** |
-
-> [!TIP]
-> **[MacGPS（Mac 位置情報ツール）](https://github.com/chuupiAye/macgps) との相互連携**：日常の海外機能診断とワンクリック有効化は **MacOverseas** で完結。地図上で自由に座標を指定したい場合や、中国本土・香港/マカオ/台湾の GCJ-02 補正、高徳 / Apple / Google マップ共有リンクの解析が必要なときは、ツールバーの **「MacGPS 位置」**（`⌘L`）からいつでも連携できます。両アプリは `/var/db/mac-location-preferences-probe/` の同一オリジナルバックアップを共有します。
-
----
-
-## 使い方
-
-1. 上部の青いボタンから最新版の `MacOverseas-1.2.0-macOS-Universal.dmg` をダウンロード（または **[Releases](https://github.com/yushu-ing/MacOverseas/releases)** から `.zip` と SHA-256 チェックサムを取得）し、**`Mac外区伴侣.app`** を「アプリケーション」へドラッグします。
-2. 上部の Gatekeeper 案内に従って起動すると、**パスワード不要で自動的に読み取り専用診断を実行**し、端末の地域コード（中国本土版 `CH/A` / 偽装済み / 海外版）、OS 要件、ネットワーク清浄度、8 機能の準備状況を一目で表示します。
-3. **日本語・中国語の切り替え**：macOS のシステム言語が日本語の場合は自動で日本語表示になります。ツールバー右上の **「中/日」** カプセルボタンを**左クリックするだけ**で日本語 ↔ 简体中文を即座に切り替えられます（右クリック、または **「その他 (`…`)」／メニューバー「操作」** から「システムに従う」へ戻すことも可能です）。
-4. **Apple News / 海外版マップ / Spotlight & 天気のみを有効化**：**SIP 無効化不要**。該当タイルをクリックしてワンクリック海外位置設定を実行するだけです。
-5. **中国本土版 `CH/A` で Apple Intelligence / ChatGPT 拡張を有効化（Apple シリコン M シリーズ限定・Intel 不可）**：「Apple Intelligence」タイルを開き、内蔵の 3 ステップリカバリガイドでサードパーティ製カーネル拡張のみを許可（`csrutil enable --without kext`・SIP 全無効化ではない）してからアプリ内の **「地域コード解除をインストール」** を実行します。プロキシ設定が分かりにくい場合は、いつでも `⇧⌘P` の **「AI におまかせ」** で匿名化診断を PC 上の AI アシスタントへ渡して自動化できます。
-
----
-
-## 主な特長
-
-- **読み取り専用診断 + 6 軸ネットワーク清浄度 + 13% 停止対策**：Apple シリコン（Rosetta 含む）・macOS バージョン＆Beta・ハードウェア地域コード 3 状態・`eligibilityd`（`GREYMATTER` / `AMERICIUM`、macOS 15.4+ 日本語・中国語対応）・`countryd` ロック・旧 `wloc` HTTPS MITM 傍受を自動検出。ツールバーの **「清浄度」** バッジ（`⌘K`）で `0〜100` 点スコアを算出し、`updates.cdn-apple.com` が低速プロキシ経由になってモデル取得が 13% で止まる問題を検知、`DOMAIN-SUFFIX,cdn-apple.com,DIRECT` ルールをワンクリックコピーできます。
-- **日本語 / 中国語ネイティブ UI ＆ バイリンガル AI 連携（`⇧⌘P`）**：システム言語への自動追従に加え、ツールバーの独立 **「中/日」** カプセルからワンクリックで即時切替（右クリックまたは「その他 (`…`)」でシステム言語連動メニュー表示）。ホームは 8 つのネイティブ大アイコンタイルで構成され、完了済みステップを自動折りたたみして次の行動に集中できます。Antigravity、ChatGPT、Claude、T3 Code、Cursor、DeepSeek、Kimi、MiniMax などのローカル AI や Web AI を自動認識し、日本語／中国語の匿名化プロンプトを自動入力（または任意で自動 ⌘V、**自動送信は一切しません**）。
-- **高セキュリティな特権実行エンジン**：内蔵ロケーションヘルパーと `enableMacosAI` 関連 7 ファイルはビルド時に SHA-256 ダイジェストを固定し、特権昇格の前後で二重検証＆シンボリックリンク拒否を実施。起動ロードスクリプトは root 専用の `/Library/Application Support/MacOverseas/` へ配置し、`/usr/local/bin` 経由の権限昇格リスクを排除しています。
-
----
-
-## 権限の範囲・リスクおよびプライバシー開示
-
-<details>
-<summary>クリックして展開：管理者権限の変更箇所、副作用、外部通信と匿名化ルール</summary>
-
-### 1. 管理者権限を要求する操作と変更パス
-
-- **通常の起動とすべての診断**：完全な読み取り専用であり、**管理者パスワードは不要**です。
-- **ユーザーが明示的にボタンを押して承認したときのみ**、システムのパスワードダイアログが表示されます：
-  - **海外位置の適用 / ワンクリック復元**：`/var/db/locationd` の位置設定と `/private/var/db/com.apple.countryd/countryCodeCache.plist` を変更します（初回変更前に `/var/db/mac-location-preferences-probe/` へ自動バックアップされます。手動削除しないでください）。
-  - **地域コード解除の導入 / 更新 / アンインストール**：`/Library/Extensions/RegionSpoof.kext`、`/Library/Application Support/MacOverseas/region-kext-load.sh`、`/Library/LaunchDaemons/com.local.regionkext.plist` を配置または削除します。
-  - **旧 Apple CDN 一時 hosts の復元**：`/etc/hosts` に残っている旧バージョン由来のマーク付き行のみを削除します（v1.1.0 以降は `/etc/hosts` へ新規書き込みしません）。
-
-### 2. リスクと副作用について
-
-- 中国本土版 `CH/A` で Apple Intelligence を有効化するには、リカバリモードで「低セキュリティ → サードパーティ製カーネル機能拡張を許可」と `csrutil enable --without kext` の実行が必要です。有効中は **Mac 上で iPhone / iPad 用 iOS アプリを実行できなくなります**。最高セキュリティへ戻す場合は、「安全な復元」（`⌘8`）で拡張をアンインストール後、リカバリモードの「起動セキュリティユーティリティ」で「完全なセキュリティ」へ戻し `csrutil enable` を実行してください。
-- Apple News、海外版マップ、Spotlight・天気、TV+・メディアのみの有効化では **SIP 無効化不要であり、上記副作用は一切ありません**。
-- オンラインサービスの地域別提供条件は Apple の利用規約やサーバー側ポリシーの変更に影響を受ける可能性があります。システム設定変更や macOS / Beta アップデート前には **Time Machine バックアップ** を推奨します。本ソフトウェアは個人学習およびクロスリージョン開発検証を目的としています。
-
-### 3. 外部通信とプライバシーについて
-
-- 本アプリは分析 SDK や広告 SDK を一切含まず、個人情報を収集・送信しません。
-- 診断時には以下の公開エンドポイントへ必要な読み取り専用リクエストのみを送信します：`api.github.com` / `github.com`（到達性・Star 数確認）、Apple 公開プローブ（`ls.apple.com`、`guzzoni.apple.com`、`gs-loc.apple.com`、`apple-relay.*`、`mask-api.icloud.com`、`updates.cdn-apple.com`）、`chatgpt.com/cdn-cgi/trace`、および清浄度評価用の `my.ippure.com`（到達不可時は `ipinfo.io` へ自動フォールバック）。
-- グローバル IP の完全な値はメモリ上で出口比較した直後に `a.b.*.*` へマスクして破棄され、画面表示・診断レポート・AI プロンプトのいずれにも実 IP・正確な緯度経度・パスワード・購読 URL は含まれません（出口が `CN` の場合は都市・ISP・ASN も自動的に非表示にします）。
-- 「AI におまかせ」利用時は、匿名化済みプロンプトを本ユーザーのみ読み取り可能な `~/Library/Caches/MacOverseas/ai-handoff-latest.md`（権限 `0600`）へ保存します。Web 版 AI（ChatGPT / Claude / Grok / Perplexity 等）を明示的にクリックした場合のみ、匿名化済みプロンプトが URL パラメータ経由で渡されます。
-
-</details>
-
----
-
-## ソースからのビルド
-
-<details>
-<summary>クリックして展開：ローカルビルド、単体テスト、Universal 2 パッケージングと SHA-256 検証（macOS 13+）</summary>
-
-macOS と Xcode Command Line Tools が必要です。リポジトリルートで以下を実行してください：
-
-```sh
-bash build.sh                 # 全単体テストを実行し Universal 2（arm64 + x86_64）App をビルド
-bash Tools/package.sh         # Universal 2 DMG・ZIP および SHA-256 チェックサムを生成
+```bash
+bash build.sh
+SKIP_DMG_LAYOUT=1 bash Tools/package.sh
 ```
 
-ビルド後、`dist/Mac外区伴侣.app` を `/Applications` へコピーすれば、最新 `main` の日本語 UI をすぐにご利用いただけます。
+アプリと両ヘルパーは Universal 2、カーネル拡張は arm64e です。拡張は同梱ソースからコンパイルします。ビルド中にインストールや読み込みは行いません。成果物は `dist/` 配下に出力されます。Ad-hoc 署名で Apple の公証は受けていません。
 
-リリース配布物の整合性は以下のコマンドで検証できます：
-
-```sh
-shasum -a 256 MacOverseas-1.2.0-macOS-Universal.dmg
-```
-
-</details>
-
----
-
-## 謝辞とライセンス
-
-- 位置情報・国コード制御および安全復元エンジン：**[chuupiAye/macgps](https://github.com/chuupiAye/macgps)**（MIT License）
-- 中国本土モデル向け Apple Intelligence 地域コード解除コンポーネント（`RegionSpoof.kext`、`install.sh`）：**[SkyBlue997/enableMacosAI](https://github.com/SkyBlue997/enableMacosAI)**（Apache License 2.0・完全なライセンスおよび改変通知は `Vendor/enableMacosAI/LICENSE`、`Vendor/enableMacosAI/NOTICE.txt` および App Bundle 内に同梱）
-
-本リポジトリのオリジナルコードは [MIT License](LICENSE) の下で公開されています。同梱のサードパーティコンポーネント `enableMacosAI` には元の [Apache-2.0 License](Vendor/enableMacosAI/LICENSE) が適用されます。
+[原作 MacOverseas](https://github.com/yushu-ing/MacOverseas) は [GPL-3.0](LICENSE)（[旧版の MIT 表示](LICENSE-MIT.txt)、[Qwen のクレジット](Helper/NOTICE-QwenBridge.txt)）、[enableMacosAI](https://github.com/SkyBlue997/enableMacosAI/tree/b4c0807803e3b4b5358e4d8ec8b82273a3213998/src) は [Apache-2.0](Vendor/enableMacosAI/LICENSE) です。[変更点とクレジット](Vendor/enableMacosAI/NOTICE.txt)

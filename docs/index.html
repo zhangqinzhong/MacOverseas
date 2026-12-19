@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mac外区伴侣（MacOverseas v1.1）· 大陆 Mac 解锁外区生态一站式指南</title>
+  <title>Mac外区伴侣 · 纯净版 1.3.0 使用指南</title>
   <meta name="description" content="专为中国大陆 Mac 用户打造的外区生态解锁伴侣与交互式路线图：覆盖 Siri AI / Apple 智能、ChatGPT 扩展、Apple News、国际版苹果地图 3D、Spotlight、iCloud+ Private Relay、TV+/Books/Podcasts/Music 与安全回退。" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
@@ -18,7 +18,7 @@
       <div class="brand">
         <img class="brand-icon" src="./favicon.svg" width="22" height="22" alt="" />
         <strong>Mac外区伴侣</strong>
-        <span class="pill-ver">v1.1</span>
+        <span class="pill-ver">纯净版 1.3.0</span>
       </div>
       <nav class="nav-links" aria-label="主导航">
         <a href="#wizard">定制路线</a>
@@ -26,10 +26,6 @@
         <a href="#analyzer">报告诊断</a>
         <a href="#matrix">8 大场景</a>
         <a href="#pitfalls">避坑回退</a>
-        <a class="nav-star" href="https://github.com/yushu-ing/MacOverseas" target="_blank" rel="noopener">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.4l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"/></svg>
-          给作者加 Star
-        </a>
       </nav>
     </div>
   </header>
@@ -37,30 +33,25 @@
   <main class="container">
     <section class="hero glass-card">
       <div class="hero-badges">
-        <span class="badge accent">macOS 13+ · Liquid Glass</span>
-        <span class="badge green">免关 SIP 场景一目了然</span>
-        <span class="badge subtle">内置定位 &amp; 国行区码解锁 · 配套 MacGPS</span>
+        <span class="badge accent">macOS 13+</span>
+        <span class="badge green">默认本机检查</span>
+        <span class="badge subtle">Apple 芯片与 Intel</span>
       </div>
-      <h1>大陆 Mac 解锁外区生态，<br/>聚焦下一步的清爽体检与启动台</h1>
+      <h1>按机型和服务查看设置步骤</h1>
       <p class="hero-lead">
-        不再为开 Apple News 或国际地图误关 SIP，也不再折腾容易破坏 Siri 的 <code>wloc</code> MITM 证书。
-        下载原生 <strong>Mac外区伴侣 App</strong>：开机只读体检免密码，内置一键海外定位、国行 <code>enableMacosAI</code> 解锁（仅执行修改时请求管理员授权并自动备份）、网络纯净度评分与多 AI 接管。
+        选择要使用的 Apple 服务，查看对应的地区、账号和网络要求。应用默认只检查本机。网络检测需单独确认，排障文本可预览后复制。
       </p>
       <div class="hero-actions">
-        <a class="btn primary" href="https://github.com/yushu-ing/MacOverseas/releases/latest" target="_blank" rel="noopener">下载原生伴侣 App（Universal 2）</a>
-        <a class="btn secondary" href="https://github.com/chuupiAye/macgps/releases" target="_blank" rel="noopener">下载配套工具 MacGPS</a>
-        <a class="btn ghost" href="#wizard">在线定制路线 ↓</a>
+        <a class="btn primary" href="#wizard">选择使用场景</a>
+        <a class="btn secondary" href="#rules">查看代理规则</a>
       </div>
-      <p class="hero-note" style="margin-top:12px;font-size:12.5px;color:var(--subtle)">
-        首次打开提示「已损坏 / 无法验证开发者」（免费开源未公证）？拖入「应用程序」后在终端执行
-        <code>xattr -dr com.apple.quarantine /Applications/Mac外区伴侣.app</code>，或在「系统设置 → 隐私与安全性」点「仍要打开」即可。Apple 智能需 Apple Silicon + macOS 15.1+（中文需 15.4+）。
-      </p>
+      <p class="hero-note">Apple 智能和 ChatGPT 扩展需要 Apple 芯片及相应系统版本。国行区码扩展以内核权限运行，普通体检无需安装。Siri 多模型功能另需 macOS 27.3 及以上的千问环境，默认关闭。</p>
     </section>
 
     <section id="wizard" class="section">
       <div class="section-head">
-        <h2>1. 定制你的专属解锁路线图</h2>
-        <p>选好机型、代理客户端和目标场景；做完哪一步直接点「标记完成」即可收起，不再满屏留着旧教程。</p>
+        <h2>1. 选择机型和使用场景</h2>
+        <p>选择代理客户端和需要的服务，点「标记完成」收起已处理的步骤。</p>
       </div>
 
       <div class="wizard-grid">
@@ -215,9 +206,7 @@
 
   <footer class="footer container">
     <p>
-      <strong>Mac外区伴侣（MacOverseas v1.1）</strong> · MIT 开源 · 搭配
-      <a href="https://github.com/chuupiAye/macgps" target="_blank" rel="noopener">MacGPS</a> 与
-      <a href="https://github.com/SkyBlue997/enableMacosAI" target="_blank" rel="noopener">enableMacosAI</a> 使用 · 仅作技术研究与跨地区开发测试参考
+      <strong>Mac外区伴侣 · 纯净版</strong> · GPL-3.0 · RegionSpoof © SkyBlue997（Apache-2.0）
     </p>
   </footer>
 

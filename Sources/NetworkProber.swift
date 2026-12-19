@@ -2,10 +2,9 @@ import Darwin
 import Foundation
 import Security
 
-let appVersionString = "1.2.0"
-let appAgent = "MacOverseas/1.2.0 (macOS companion guide)"
+let appVersionString = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
 
-// MARK: - Live Background Network Prober (Non-blocking, Serialized DNS, Dual-Verified MITM)
+// MARK: - Live Background Network Prober (Non-blocking, Serialized DNS, Manual Only)
 
 private final class AppleTLSMITMInspector: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     private let lock = NSLock()
@@ -46,6 +45,12 @@ private final class AppleTLSMITMInspector: NSObject, URLSessionDelegate, URLSess
         lock.unlock()
     }
 
+    // Keep diagnostic requests on the endpoints selected by the user.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
     func urlSession(
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge,
@@ -65,7 +70,7 @@ private final class AppleTLSMITMInspector: NSObject, URLSessionDelegate, URLSess
                 lock.lock()
                 if inspection.detected {
                     detectedNonApple = true
-                    inspectedIssuer = inspection.issuer ?? inspectedIssuer ?? L("非 Apple 根证书", ja: "非 Apple ルート証明書")
+                    inspectedIssuer = inspection.issuer ?? inspectedIssuer
                 } else if inspectedIssuer == nil {
                     inspectedIssuer = inspection.issuer
                 }
@@ -84,6 +89,9 @@ enum LiveNetworkProber {
     private static var lastCDNFakeIP = false
 
     static func detectFakeIPAsync(completion: @escaping (Bool, Bool) -> Void) {
+        #if LAUNCHPAD_TEST
+        completion(false, false)
+        #else
         stateLock.lock()
         if fakeIPInFlight {
             let cached = lastFakeIP
@@ -118,7 +126,7 @@ enum LiveNetworkProber {
                 return false
             }
 
-            let hosts = ["guzzoni.apple.com", "cp4.cloudflare.com", "apple-relay.cloudflare.com"]
+            let hosts = ["guzzoni.apple.com", "apple-relay.cloudflare.com"]
             var detected = false
             for host in hosts where !detected {
                 if resolvesToFakeIP(host) { detected = true }
@@ -131,6 +139,7 @@ enum LiveNetworkProber {
             stateLock.unlock()
             completion(detected, cdnFakeIP)
         }
+        #endif
     }
 
     private static func classifySimpleProbe(resp: URLResponse?, err: Error?) -> ProbeOutcome {
@@ -138,19 +147,19 @@ enum LiveNetworkProber {
             if nsErr.domain == NSURLErrorDomain && (nsErr.code == NSURLErrorTimedOut || nsErr.code == NSURLErrorCancelled) {
                 return .timeout
             }
-            return .failed(detail: L("连接失败", ja: "接続失敗"))
+            return .failed(detail: L("连接失败", ja: "接続失敗", en: "Connection failed"))
         }
         if let http = resp as? HTTPURLResponse {
             switch http.statusCode {
-            case 200...402, 404:
-                return .ok(detail: L("连通", ja: "接続OK"))
+            case 200...299, 400...402, 404:
+                return .ok(detail: L("连通", ja: "接続OK", en: "Reachable"))
             case 403, 407, 429, 451:
                 return .blocked(detail: "HTTP \(http.statusCode)")
             default:
                 return .failed(detail: "HTTP \(http.statusCode)")
             }
         }
-        return .failed(detail: L("无响应", ja: "応答なし"))
+        return .failed(detail: L("无响应", ja: "応答なし", en: "No response"))
     }
 
     private static func classifyMapsProbe(resp: URLResponse?, err: Error?) -> ProbeOutcome {
@@ -158,7 +167,7 @@ enum LiveNetworkProber {
             if nsErr.domain == NSURLErrorDomain && (nsErr.code == NSURLErrorTimedOut || nsErr.code == NSURLErrorCancelled) {
                 return .timeout
             }
-            return .failed(detail: L("连接失败", ja: "接続失敗"))
+            return .failed(detail: L("连接失败", ja: "接続失敗", en: "Connection failed"))
         }
         if let http = resp as? HTTPURLResponse {
             var headers: [String: String] = [:]
@@ -169,10 +178,10 @@ enum LiveNetworkProber {
             }
             return CompanionParsers.classifyMapsTileResponse(statusCode: http.statusCode, headers: headers)
         }
-        return .failed(detail: L("无响应", ja: "応答なし"))
+        return .failed(detail: L("无响应", ja: "応答なし", en: "No response"))
     }
 
-    static func runAllProbes(timeout: TimeInterval = 6.5, completion: @escaping (NetworkProbeSnapshot) -> Void) {
+    static func runAllProbes(includeChatGPT: Bool, timeout: TimeInterval = 6.5, completion: @escaping (NetworkProbeSnapshot) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             let proxyMode = LocalSystemInspector.detectProxyMode()
             let customCAs = LocalSystemInspector.countCustomTrustedCAs()
@@ -184,59 +193,34 @@ enum LiveNetworkProber {
             cfg.httpCookieStorage = nil
             cfg.urlCredentialStorage = nil
             cfg.timeoutIntervalForRequest = timeout
+            #if LAUNCHPAD_TEST
+            cfg.protocolClasses = [OfflineProbeProtocol.self]
+            #endif
             let session = URLSession(configuration: cfg, delegate: mitmDelegate, delegateQueue: nil)
-
-            let directSession: URLSession? = {
-                guard proxyMode == .systemProxyOnly else { return nil }
-                let dcfg = URLSessionConfiguration.ephemeral
-                dcfg.urlCache = nil
-                dcfg.httpCookieStorage = nil
-                dcfg.urlCredentialStorage = nil
-                dcfg.timeoutIntervalForRequest = timeout
-                dcfg.connectionProxyDictionary = [:]
-                return URLSession(configuration: dcfg)
-            }()
 
             let group = DispatchGroup()
             let lock = NSLock()
             var pepCode: String?
-            var pepDirectCode: String?
             var maps19Outcome: ProbeOutcome = .timeout
             var maps21Outcome: ProbeOutcome = .timeout
             var siriOutcome: ProbeOutcome = .timeout
             var pccCFOutcome: ProbeOutcome = .timeout
             var pccFastlyOutcome: ProbeOutcome = .timeout
-            var chatgptOutcome: ProbeOutcome = .timeout
+            var chatgptOutcome: ProbeOutcome = includeChatGPT ? .timeout : .pending
             var relayOutcome: ProbeOutcome = .timeout
-            var cfLoc: String?
-            var cfColo: String?
-            var cfWarp: String?
-            var cfRawIP: String?
-            var cleanOutcome: ProbeOutcome = .timeout
-            var cleanSource: String?
-            var cleanRawIP: String?
-            var cleanCC: String?
-            var cleanRegion: String?
-            var cleanCity: String?
-            var cleanASN: Int?
-            var cleanOrg: String?
-            var cleanFraud: Int?
-            var cleanResidential: Bool?
-            var cleanBroadcast: Bool?
             var fakeIP = false
             var cdnFakeIP = false
             var cdnStatusCode: Int?
             var cdnHeaders: [String: String] = [:]
-            var cdnErrorDetail: String? = L("超时", ja: "タイムアウト")
+            var cdnErrorDetail: String? = L("超时", ja: "タイムアウト", en: "Timed out")
             var cdnTaskID: Int = -1
             var cdnWallMs: Int?
             var finished = false
-            var tasks: [URLSessionDataTask] = []
 
             func req(_ url: String, method: String) -> URLRequest {
                 var r = URLRequest(url: URL(string: url)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
                 r.httpMethod = method
-                r.setValue(appAgent, forHTTPHeaderField: "User-Agent")
+                r.httpShouldHandleCookies = false
                 return r
             }
 
@@ -260,20 +244,6 @@ enum LiveNetworkProber {
                 group.leave()
             }
             var allTasks: [URLSessionDataTask] = [t1]
-
-            if let directSession {
-                group.enter()
-                let td = directSession.dataTask(with: req("https://gspe1-ssl.ls.apple.com/pep/gcc", method: "GET")) { data, resp, err in
-                    if err == nil, let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), let data {
-                        let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                        if raw.count == 2 && raw.unicodeScalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) {
-                            lock.lock(); pepDirectCode = raw; lock.unlock()
-                        }
-                    }
-                    group.leave()
-                }
-                allTasks.append(td)
-            }
 
             // Also probe gs-loc.apple.com specifically so legacy wloc HTTPS MITM is caught by AppleTLSMITMInspector.
             group.enter()
@@ -322,103 +292,26 @@ enum LiveNetworkProber {
             }
             allTasks.append(t5)
 
-            group.enter()
-            let t6 = session.dataTask(with: req("https://chatgpt.com/cdn-cgi/trace", method: "GET")) { data, resp, err in
-                let outcome: ProbeOutcome
-                var trace: (loc: String?, colo: String?, warp: String?, ip: String?) = (nil, nil, nil, nil)
-                if let nsErr = err as NSError? {
-                    let timedOut = nsErr.domain == NSURLErrorDomain && (nsErr.code == NSURLErrorTimedOut || nsErr.code == NSURLErrorCancelled)
-                    outcome = timedOut ? .timeout : .failed(detail: L("连接失败", ja: "接続失敗"))
-                } else if let http = resp as? HTTPURLResponse {
-                    let body = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
-                    trace = CompanionParsers.parseCloudflareTrace(body)
-                    outcome = CompanionParsers.classifyChatGPTTrace(statusCode: http.statusCode, body: body)
-                } else {
-                    outcome = .failed(detail: L("无响应", ja: "応答なし"))
-                }
-                lock.lock()
-                chatgptOutcome = outcome
-                cfLoc = trace.loc
-                cfColo = trace.colo
-                cfWarp = trace.warp
-                cfRawIP = trace.ip
-                lock.unlock()
-                group.leave()
-            }
-            allTasks.append(t6)
-
-            group.enter()
-            var ipPureReq = req("https://my.ippure.com/v1/info", method: "GET")
-            ipPureReq.timeoutInterval = min(4.2, timeout)
-            ipPureReq.setValue("application/json", forHTTPHeaderField: "Accept")
-            let t8 = session.dataTask(with: ipPureReq) { data, resp, err in
-                if err == nil,
-                   let http = resp as? HTTPURLResponse,
-                   (200...299).contains(http.statusCode),
-                   let data,
-                   let parsed = CompanionParsers.parseIPPureJSON(data) {
-                    lock.lock()
-                    cleanOutcome = .ok(detail: "IPPure")
-                    cleanSource = "IPPure"
-                    cleanRawIP = parsed.rawIP
-                    cleanCC = parsed.countryCode
-                    cleanRegion = parsed.region
-                    cleanCity = parsed.city
-                    cleanASN = parsed.asn
-                    cleanOrg = parsed.org
-                    cleanFraud = parsed.fraudScore
-                    cleanResidential = parsed.isResidential
-                    cleanBroadcast = parsed.isBroadcast
-                    lock.unlock()
-                    group.leave()
-                    return
-                }
-                // Fallback to ipinfo.io when IPPure is unreachable or rate-limited (guarded against watchdog race)
-                var fbReq = req("https://ipinfo.io/json", method: "GET")
-                fbReq.timeoutInterval = min(2.5, timeout)
-                fbReq.setValue("application/json", forHTTPHeaderField: "Accept")
-                lock.lock()
-                if finished {
-                    lock.unlock()
-                    group.leave()
-                    return
-                }
-                let tfb = session.dataTask(with: fbReq) { fbData, fbResp, fbErr in
-                    if fbErr == nil,
-                       let http = fbResp as? HTTPURLResponse,
-                       (200...299).contains(http.statusCode),
-                       let fbData,
-                       let parsed = CompanionParsers.parseIPInfoJSON(fbData) {
-                        lock.lock()
-                        cleanOutcome = .ok(detail: "ipinfo")
-                        cleanSource = "ipinfo"
-                        cleanRawIP = parsed.rawIP
-                        cleanCC = parsed.countryCode
-                        cleanRegion = parsed.region
-                        cleanCity = parsed.city
-                        cleanASN = parsed.asn
-                        cleanOrg = parsed.org
-                        lock.unlock()
+            if includeChatGPT {
+                group.enter()
+                let t6 = session.dataTask(with: req("https://chatgpt.com/cdn-cgi/trace", method: "GET")) { data, resp, err in
+                    let outcome: ProbeOutcome
+                    if let nsErr = err as NSError? {
+                        let timedOut = nsErr.domain == NSURLErrorDomain && (nsErr.code == NSURLErrorTimedOut || nsErr.code == NSURLErrorCancelled)
+                        outcome = timedOut ? .timeout : .failed(detail: L("连接失败", ja: "接続失敗", en: "Connection failed"))
+                    } else if let http = resp as? HTTPURLResponse {
+                        let body = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                        outcome = CompanionParsers.classifyChatGPTTrace(statusCode: http.statusCode, body: body)
                     } else {
-                        let out: ProbeOutcome
-                        if let nsErr = (fbErr ?? err) as NSError?,
-                           nsErr.domain == NSURLErrorDomain,
-                           (nsErr.code == NSURLErrorTimedOut || nsErr.code == NSURLErrorCancelled) {
-                            out = .timeout
-                        } else if let http = (fbResp ?? resp) as? HTTPURLResponse {
-                            out = .failed(detail: "HTTP \(http.statusCode)")
-                        } else {
-                            out = .failed(detail: L("连接失败", ja: "接続失敗"))
-                        }
-                        lock.lock(); cleanOutcome = out; lock.unlock()
+                        outcome = .failed(detail: L("无响应", ja: "応答なし", en: "No response"))
                     }
+                    lock.lock()
+                    chatgptOutcome = outcome
+                    lock.unlock()
                     group.leave()
                 }
-                tasks.append(tfb)
-                lock.unlock()
-                tfb.resume()
+                allTasks.append(t6)
             }
-            allTasks.append(t8)
 
             group.enter()
             // mask.icloud.com / mask-h2.icloud.com are MASQUE ingress proxies that reject plain HTTPS
@@ -440,14 +333,14 @@ enum LiveNetworkProber {
                 var errStr: String?
                 if let nsErr = err as NSError? {
                     let timedOut = nsErr.domain == NSURLErrorDomain && (nsErr.code == NSURLErrorTimedOut || nsErr.code == NSURLErrorCancelled)
-                    errStr = timedOut ? L("超时", ja: "タイムアウト") : L("连接失败", ja: "接続失敗")
+                    errStr = timedOut ? L("超时", ja: "タイムアウト", en: "Timed out") : L("连接失败", ja: "接続失敗", en: "Connection failed")
                 } else if let http = resp as? HTTPURLResponse {
                     sc = http.statusCode
                     for (k, v) in http.allHeaderFields {
                         if let ks = k as? String { hdrs[ks] = String(describing: v) }
                     }
                 } else {
-                    errStr = L("无响应", ja: "応答なし")
+                    errStr = L("无响应", ja: "応答なし", en: "No response")
                 }
                 lock.lock()
                 cdnStatusCode = sc
@@ -460,7 +353,6 @@ enum LiveNetworkProber {
             cdnTaskID = t9.taskIdentifier
             allTasks.append(t9)
 
-            lock.lock(); tasks = allTasks; lock.unlock()
             allTasks.forEach { $0.resume() }
 
             let finishOnce: (Bool) -> Void = { timedOut in
@@ -471,25 +363,6 @@ enum LiveNetworkProber {
                 let pccCombined: ProbeOutcome = pccCFOutcome.isOK ? pccCFOutcome : (pccFastlyOutcome.isOK ? pccFastlyOutcome : pccCFOutcome)
                 let mitmRes = mitmDelegate.result()
                 let verifiedMITM = mitmRes.detected
-                let splitExit = (cleanRawIP != nil && cfRawIP != nil && cleanRawIP != cfRawIP)
-                let maskedExitIP = CompanionParsers.maskIPAddress(cleanRawIP ?? cfRawIP)
-                let cleanlinessSnap = ProxyCleanlinessSnapshot(
-                    status: cleanOutcome,
-                    sourceName: cleanSource,
-                    maskedIP: maskedExitIP,
-                    countryCode: cleanCC,
-                    regionName: cleanRegion,
-                    cityName: cleanCity,
-                    asn: cleanASN,
-                    organization: cleanOrg,
-                    fraudScore: cleanFraud,
-                    isResidential: cleanResidential,
-                    isBroadcast: cleanBroadcast,
-                    cloudflareLoc: cfLoc,
-                    cloudflareColo: cfColo,
-                    cloudflareWarp: cfWarp,
-                    splitExitIPDetected: splitExit
-                )
                 let cdnMetrics = mitmDelegate.timings(forTaskID: cdnTaskID)
                 let appleCDNSnap = CompanionParsers.classifyAppleCDNProbe(
                     statusCode: cdnStatusCode,
@@ -497,11 +370,11 @@ enum LiveNetworkProber {
                     handshakeMs: cdnMetrics.handshakeMs,
                     totalMs: cdnMetrics.totalMs ?? cdnWallMs,
                     fakeIP: cdnFakeIP,
-                    errorDetail: cdnErrorDetail
+                    errorDetail: cdnErrorDetail,
+                    allowSlowProxyHeuristic: proxyMode != .directOrRouter || cdnFakeIP
                 )
                 let snap = NetworkProbeSnapshot(
                     pepGcc: pepCode,
-                    pepGccDirect: pepDirectCode,
                     mapsTile: mapsCombined,
                     siri: siriOutcome,
                     pccRelay: pccCombined,
@@ -513,16 +386,13 @@ enum LiveNetworkProber {
                     appleMITMDetected: verifiedMITM,
                     appleTLSIssuer: mitmRes.issuer,
                     proxyMode: proxyMode,
-                    cleanliness: cleanlinessSnap,
                     appleCDN: appleCDNSnap
                 )
                 lock.unlock()
                 if timedOut {
                     session.invalidateAndCancel()
-                    directSession?.invalidateAndCancel()
                 } else {
                     session.finishTasksAndInvalidate()
-                    directSession?.finishTasksAndInvalidate()
                 }
                 DispatchQueue.main.async { completion(snap) }
             }
@@ -532,8 +402,6 @@ enum LiveNetworkProber {
             }
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout + 0.5) {
                 finishOnce(true)
-                lock.lock(); let pending = tasks; lock.unlock()
-                pending.forEach { $0.cancel() }
             }
         }
     }

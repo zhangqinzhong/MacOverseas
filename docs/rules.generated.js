@@ -1,11 +1,13 @@
 // Auto-generated from rules.json by Tools/sync-rules.py. Do not edit manually.
-const MAC_OVERSEAS_RULES_SHA256 = "05b42b1b21fefd1e585503ffe535fca857147e390cb1526c13967de1f96e3e37";
+const MAC_OVERSEAS_RULES_SHA256 = "f715dcd3b43d2a9b1a88bfe5cea1ca2fe86455178f219c276cec522ec5d654f1";
 const MAC_OVERSEAS_RULES = {
   "schemaVersion": 2,
   "sections": [
     {
       "id": "apple_cdn_direct",
       "title": "Apple 模型 / 系统更新静态 CDN（直连国内满速，防 Apple 智能卡 13%；资格与 Siri/PCC 仍走外区代理）",
+      "titleJa": "Apple モデル／OS 更新の静的 CDN（13% 停止防止のため DIRECT 維持、資格・Siri・PCC はプロキシ経由）",
+      "titleEn": "Apple Model / OS Update Static CDN (keep DIRECT for full speed & prevent 13% stall; eligibility/Siri/PCC stay proxied)",
       "scenarios": [
         "apple_intelligence",
         "chatgpt_extension"
@@ -21,6 +23,8 @@ const MAC_OVERSEAS_RULES = {
     {
       "id": "apple_geo",
       "title": "Apple 地图 / 定位 / 地理配置（去高德标 & 防黑格）",
+      "titleJa": "Apple マップ／位置・地域設定（高徳切替・黒タイル防止）",
+      "titleEn": "Apple Maps / Location / Geo Config (remove AutoNavi & prevent black tiles)",
       "scenarios": [
         "apple_news",
         "intl_maps",
@@ -37,17 +41,47 @@ const MAC_OVERSEAS_RULES = {
     {
       "id": "apple_news",
       "title": "Apple News & News+",
+      "titleJa": "Apple News & News+",
+      "titleEn": "Apple News & News+",
       "scenarios": [
         "apple_news"
       ],
       "rules": [
+        {
+          "type": "DOMAIN",
+          "value": "gateway.icloud.com"
+        },
         {
           "type": "DOMAIN-SUFFIX",
           "value": "news-edge.apple.com"
         },
         {
           "type": "DOMAIN-SUFFIX",
+          "value": "news-todayconfig-edge.apple.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
+          "value": "news-client.apple.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
+          "value": "news-client-search.apple.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
           "value": "news-events.apple.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
+          "value": "news-sports-events.apple.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
+          "value": "news-assets.apple.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
+          "value": "news.apple.com"
         },
         {
           "type": "DOMAIN-SUFFIX",
@@ -58,6 +92,8 @@ const MAC_OVERSEAS_RULES = {
     {
       "id": "siri_pcc",
       "title": "Siri / Spotlight 联网建议 / Apple Intelligence PCC 私有云中继",
+      "titleJa": "Siri・Spotlight 検索候補・Apple Intelligence PCC プライベートクラウド中継",
+      "titleEn": "Siri / Spotlight Suggestions / Apple Intelligence Private Cloud Compute (PCC)",
       "scenarios": [
         "apple_intelligence",
         "chatgpt_extension",
@@ -101,6 +137,8 @@ const MAC_OVERSEAS_RULES = {
     {
       "id": "private_relay",
       "title": "iCloud Private Relay / OHTTP 隐私中继",
+      "titleJa": "iCloud プライベートリレー／OHTTP 中継",
+      "titleEn": "iCloud Private Relay / OHTTP Relay",
       "scenarios": [
         "private_relay",
         "apple_intelligence"
@@ -135,6 +173,8 @@ const MAC_OVERSEAS_RULES = {
     {
       "id": "chatgpt_extension",
       "title": "Siri ChatGPT 扩展（OpenAI，需避开香港/大陆节点）",
+      "titleJa": "Siri ChatGPT 拡張（OpenAI・香港／中国本土ノードを回避）",
+      "titleEn": "Siri ChatGPT Extension (OpenAI — avoid HK/CN nodes)",
       "scenarios": [
         "chatgpt_extension"
       ],
@@ -156,6 +196,8 @@ const MAC_OVERSEAS_RULES = {
     {
       "id": "media_suite",
       "title": "Apple TV+ / Books / Podcasts / Music",
+      "titleJa": "Apple TV+ / Books / Podcasts / Music",
+      "titleEn": "Apple TV+ / Books / Podcasts / Music",
       "scenarios": [
         "media_suite"
       ],

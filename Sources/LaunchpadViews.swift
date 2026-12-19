@@ -32,6 +32,23 @@ extension ScenarioID {
     }
 }
 
+extension LaunchpadTileID {
+    var launchIcon: NSImage {
+        if let scenario { return scenario.launchIcon }
+        if let url = Bundle.main.url(forResource: "icon-multi-ai-bridge", withExtension: "png"), let bundled = NSImage(contentsOf: url) {
+            return bundled
+        }
+        let glyph = NSImage(systemSymbolName: "bolt.shield.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.white]))
+        return NSImage(size: NSSize(width: 68, height: 68), flipped: false) { _ in
+            NSColor.systemIndigo.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 56, height: 56), xRadius: 13, yRadius: 13).fill()
+            glyph?.draw(in: NSRect(x: 18, y: 18, width: 32, height: 32))
+            return true
+        }
+    }
+}
+
 extension NSView {
     func pinEdges(to parent: NSView) {
         translatesAutoresizingMaskIntoConstraints = false
@@ -278,7 +295,7 @@ final class LaunchActionButton: NSButton {
 }
 
 final class LaunchTileButton: NSButton {
-    private let scenario: ScenarioID
+    let tileID: LaunchpadTileID
     private let iconView = NSImageView()
     private let statusRow = FlippedView()
     private let sheen = NSView()
@@ -294,11 +311,11 @@ final class LaunchTileButton: NSButton {
 
     override var isFlipped: Bool { true }
 
-    init(_ scenario: ScenarioID, index: Int, action: @escaping () -> Void) {
-        self.scenario = scenario
+    init(_ tileID: LaunchpadTileID, index: Int, action: @escaping () -> Void) {
+        self.tileID = tileID
         self.onClick = action
         self.phase = Double(index) * 0.085
-        self.nameField = NSTextField(labelWithString: scenario.tileCaption)
+        self.nameField = NSTextField(labelWithString: tileID.tileCaption)
         super.init(frame: NSRect(x: 0, y: 0, width: 132, height: 122))
         let buttonCell = LaunchButtonCell(textCell: "")
         buttonCell.highlightChanged = { [weak self] in self?.updateMaterial() }
@@ -315,7 +332,7 @@ final class LaunchTileButton: NSButton {
         sheen.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.045).cgColor
         iconView.wantsLayer = true
         statusRow.wantsLayer = true
-        iconView.image = scenario.launchIcon
+        iconView.image = tileID.launchIcon
         iconView.imageScaling = .scaleProportionallyUpOrDown
         nameField.alignment = .center
         nameField.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -367,11 +384,15 @@ final class LaunchTileButton: NSButton {
         let symbol: String
         let color: NSColor
         switch next {
-        case .available: (symbol, color) = ("checkmark", .systemGreen)
-        case .remaining, .confirm: (symbol, color) = ("circle.fill", .systemOrange)
+        case .needsNetwork: (symbol, color) = ("network", .systemBlue)
+        case .unknownEligibility, .needsAppleIntelligence: (symbol, color) = ("questionmark.circle", .systemOrange)
+        case .available, .bridgeRunning: (symbol, color) = ("checkmark", .systemGreen)
+        case .remaining, .confirm, .bridgeStopped, .bridgeNeedsUpgrade, .bridgeNeedsQwen: (symbol, color) = ("circle.fill", .systemOrange)
         case .checking: (symbol, color) = ("ellipsis", .secondaryLabelColor)
-        case .unsupported: (symbol, color) = ("minus.circle", .secondaryLabelColor)
+        case .unsupported, .bridgeOSOnly: (symbol, color) = ("minus.circle", .secondaryLabelColor)
+        case .bridgeNotNeeded: (symbol, color) = ("checkmark", .secondaryLabelColor)
         case .recovery: (symbol, color) = ("arrow.counterclockwise", .controlAccentColor)
+        case .bridgeReady: (symbol, color) = ("bolt.fill", .controlAccentColor)
         }
         mark.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: symbol == "circle.fill" ? 6.5 : 10, weight: .bold))
@@ -394,8 +415,8 @@ final class LaunchTileButton: NSButton {
     }
 
     func refreshLocalization() {
-        nameField.stringValue = scenario.tileCaption
-        toolTip = scenario.tileCaption
+        nameField.stringValue = tileID.tileCaption
+        toolTip = tileID.tileCaption
         if let current = status {
             statusField.stringValue = current.label
             setAccessibilityLabel("\(nameField.stringValue)，\(current.label)")
@@ -518,7 +539,7 @@ final class GlassModalOverlay: NSView {
         ])
         body.pinEdges(to: panel.contentContainer)
         if allowDismiss {
-            let close = LaunchActionButton(L("关闭", ja: "閉じる"), symbol: "xmark", iconOnly: true) { _ in dismiss() }
+            let close = LaunchActionButton(L("关闭", ja: "閉じる", en: "Close"), symbol: "xmark", iconOnly: true) { _ in dismiss() }
             close.keyEquivalent = "\u{1b}"
             body.place(close, width - 43, 10, 31, 28)
         }
@@ -574,297 +595,21 @@ final class GlassModalOverlay: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-func makeChoiceTile(_ title: String, symbol: String, primary: Bool, action: @escaping (NSButton) -> Void) -> NSButton {
-    let button = LaunchActionButton(title, symbol: symbol, primary: primary, action: action)
-    button.font = .systemFont(ofSize: 14, weight: .semibold)
+func makeChoiceTile(
+    _ title: String,
+    symbol: String,
+    primary: Bool,
+    symbolTint: NSColor? = nil,
+    action: @escaping (NSButton) -> Void
+) -> NSButton {
+    let button = LaunchActionButton(title, symbol: symbol, symbolTint: symbolTint, primary: primary, action: action)
+    button.font = .systemFont(ofSize: 13.5, weight: .semibold)
     button.imagePosition = .imageAbove
+    var cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
+    if !primary, let symbolTint {
+        cfg = cfg.applying(.init(paletteColors: [symbolTint]))
+    }
     button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 28, weight: .medium))
+        .withSymbolConfiguration(cfg)
     return button
-}
-
-/// Compact appearance-aware metric tile used inside the Proxy Cleanliness modal.
-final class CleanlinessMetricTileView: NSView {
-    private let dot = NSView()
-    private let titleField = NSTextField(labelWithString: "")
-    private let valueField = NSTextField(labelWithString: "")
-    private let status: CheckItemStatus
-
-    override var isFlipped: Bool { true }
-
-    init(metric: ProxyCleanlinessMetric) {
-        self.status = metric.status
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 11
-        layer?.cornerCurve = .continuous
-
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 3.5
-        dot.frame = NSRect(x: 11, y: 10, width: 7, height: 7)
-
-        titleField.stringValue = metric.title
-        titleField.font = .systemFont(ofSize: 10.5, weight: .medium)
-        titleField.textColor = .secondaryLabelColor
-        titleField.lineBreakMode = .byTruncatingTail
-        titleField.frame = NSRect(x: 23, y: 6, width: 185, height: 14)
-
-        valueField.stringValue = metric.value
-        valueField.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        valueField.textColor = .labelColor
-        valueField.lineBreakMode = .byTruncatingTail
-        valueField.frame = NSRect(x: 11, y: 22, width: 196, height: 17)
-        valueField.toolTip = metric.value
-
-        addSubview(dot)
-        addSubview(titleField)
-        addSubview(valueField)
-        setAccessibilityElement(true)
-        setAccessibilityLabel("\(metric.title)：\(metric.value)")
-        updateLayer()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-        updateLayer()
-    }
-
-    override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.white.withAlphaComponent(0.62)).cgColor
-        layer?.borderWidth = 0.75
-        layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.11) : NSColor.black.withAlphaComponent(0.075)).cgColor
-        let dotColor: NSColor
-        switch status {
-        case .pass: dotColor = .systemGreen
-        case .warning: dotColor = .systemOrange
-        case .fail: dotColor = .systemRed
-        case .pending, .info: dotColor = .systemBlue
-        }
-        dot.layer?.backgroundColor = dotColor.cgColor
-    }
-}
-
-/// Compact 1-row Apple Model CDN status strip with an inline action button inside the Cleanliness modal.
-final class AppleCDNStatusStripView: NSView {
-    private let dot = NSView()
-    private let textField = NSTextField(labelWithString: "")
-    private let status: CheckItemStatus
-
-    override var isFlipped: Bool { true }
-
-    init(
-        text: String,
-        status: CheckItemStatus,
-        actionTitle: String,
-        onAction: @escaping (NSButton) -> Void
-    ) {
-        self.status = status
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 11
-        layer?.cornerCurve = .continuous
-
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 3.5
-        dot.frame = NSRect(x: 11, y: 13.5, width: 7, height: 7)
-
-        textField.stringValue = text
-        textField.font = .systemFont(ofSize: 11.5, weight: .medium)
-        textField.textColor = .labelColor
-        textField.lineBreakMode = .byTruncatingTail
-        textField.toolTip = text
-        textField.frame = NSRect(x: 24, y: 8.5, width: 304, height: 17)
-
-        let btn = LaunchActionButton(actionTitle, action: onAction)
-        btn.font = .systemFont(ofSize: 11, weight: .medium)
-        btn.frame = NSRect(x: 334, y: 4.5, width: 104, height: 25)
-
-        addSubview(dot)
-        addSubview(textField)
-        addSubview(btn)
-        updateLayer()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-        updateLayer()
-    }
-
-    override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.055) : NSColor.white.withAlphaComponent(0.62)).cgColor
-        layer?.borderWidth = 0.75
-        layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.11) : NSColor.black.withAlphaComponent(0.075)).cgColor
-        let dotColor: NSColor
-        switch status {
-        case .pass: dotColor = .systemGreen
-        case .warning: dotColor = .systemOrange
-        case .fail: dotColor = .systemRed
-        case .pending, .info: dotColor = .systemBlue
-        }
-        dot.layer?.backgroundColor = dotColor.cgColor
-    }
-}
-
-enum FeedbackAssetLoader {
-    static var testResourceDirectory: URL?
-
-    static func qrImage(named name: String, ext: String) -> NSImage? {
-        if let url = Bundle.main.url(forResource: name, withExtension: ext),
-           let image = NSImage(contentsOf: url) {
-            return image
-        }
-        if let dir = testResourceDirectory {
-            let url = dir.appendingPathComponent("\(name).\(ext)")
-            if let image = NSImage(contentsOf: url) {
-                return image
-            }
-        }
-        let cwdURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("Resources/\(name).\(ext)")
-        if let image = NSImage(contentsOf: cwdURL) {
-            return image
-        }
-        return nil
-    }
-}
-
-/// Appearance-aware flipped frosted card container used inside the Feedback modal.
-final class FeedbackCardView: NSView {
-    enum Tone {
-        case accent
-        case neutral
-        case subtle
-    }
-
-    private let tone: Tone
-    override var isFlipped: Bool { true }
-
-    init(cornerRadius: CGFloat = 14, tone: Tone = .neutral) {
-        self.tone = tone
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = cornerRadius
-        layer?.cornerCurve = .continuous
-        updateLayer()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-        updateLayer()
-    }
-
-    override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        switch tone {
-        case .accent:
-            layer?.backgroundColor = (dark
-                ? NSColor.controlAccentColor.withAlphaComponent(0.11)
-                : NSColor.white.withAlphaComponent(0.76)).cgColor
-            layer?.borderWidth = 1.15
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(dark ? 0.50 : 0.34).cgColor
-        case .neutral:
-            layer?.backgroundColor = (dark
-                ? NSColor.white.withAlphaComponent(0.055)
-                : NSColor.white.withAlphaComponent(0.64)).cgColor
-            layer?.borderWidth = 0.75
-            layer?.borderColor = (dark
-                ? NSColor.white.withAlphaComponent(0.11)
-                : NSColor.black.withAlphaComponent(0.075)).cgColor
-        case .subtle:
-            layer?.backgroundColor = (dark
-                ? NSColor.white.withAlphaComponent(0.04)
-                : NSColor.white.withAlphaComponent(0.56)).cgColor
-            layer?.borderWidth = 0.75
-            layer?.borderColor = (dark
-                ? NSColor.white.withAlphaComponent(0.09)
-                : NSColor.black.withAlphaComponent(0.065)).cgColor
-        }
-    }
-}
-
-/// Crisp white rounded QR tile that stays reliably scannable in both Light and Dark Mode, with click-to-zoom feedback.
-final class FeedbackQRButton: NSButton {
-    private let qrView = NSImageView()
-    private let onClick: () -> Void
-    private var hot = false { didSet { updateFeedback() } }
-    private var tracking: NSTrackingArea?
-
-    override var isFlipped: Bool { true }
-
-    init(image: NSImage?, accessibilityLabel: String, inset: CGFloat = 5, action: @escaping () -> Void) {
-        self.onClick = action
-        super.init(frame: .zero)
-        let buttonCell = LaunchButtonCell(textCell: "")
-        buttonCell.highlightChanged = { [weak self] in self?.updateFeedback() }
-        cell = buttonCell
-        title = ""
-        isBordered = false
-        setButtonType(.momentaryPushIn)
-        setAccessibilityLabel(accessibilityLabel)
-        toolTip = L("点击放大二维码", ja: "クリックして QR コードを拡大")
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
-        layer?.cornerRadius = 10
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 0.75
-        layer?.borderColor = NSColor.black.withAlphaComponent(0.09).cgColor
-
-        if let image {
-            qrView.image = image
-            qrView.imageScaling = .scaleProportionallyUpOrDown
-        } else {
-            qrView.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 38, weight: .regular))
-            qrView.contentTintColor = .secondaryLabelColor
-        }
-        qrView.setAccessibilityElement(false)
-        qrView.autoresizingMask = [.width, .height]
-        qrView.frame = bounds.insetBy(dx: inset, dy: inset)
-        addSubview(qrView)
-
-        target = self
-        self.action = #selector(tapped)
-    }
-
-    @objc private func tapped() { onClick() }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-
-    override func layout() {
-        super.layout()
-        let pad: CGFloat = bounds.width > 150 ? 8 : 4
-        qrView.frame = bounds.insetBy(dx: pad, dy: pad)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hot = true }
-    override func mouseExited(with event: NSEvent) { hot = false }
-
-    private func updateFeedback() {
-        guard let layer else { return }
-        let pressed = isEnabled && isHighlighted
-        layer.borderColor = (pressed || hot
-            ? NSColor.controlAccentColor.withAlphaComponent(0.55)
-            : NSColor.black.withAlphaComponent(0.09)).cgColor
-        GlassMotion.feedback(layer, scale: pressed ? 0.96 : (hot ? 1.03 : 1))
-    }
 }
