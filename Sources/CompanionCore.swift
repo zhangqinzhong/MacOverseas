@@ -122,13 +122,13 @@ enum ProxyClientKind: String, CaseIterable, Equatable {
             return L(
                 "不会用可直接点「查看代理配置建议」，或先切「全局模式」+ 开「TUN 模式」。手动改：打开 Clash Verge Rev / Mihomo Party → 订阅 → 编辑「全局扩展覆写配置」→ 务必把代码里的 PROXY 改成你订阅里真实存在的分组名（如「节点选择」），否则配置会加载失败；FlClash / ClashX 请仅复制规则行，sing-box / Hiddify / v2rayN 请直接让 AI 帮你改。",
                 ja: "設定に自信がない場合は「プロキシ設定のヒント」を使うか、まず「Global」+「TUN モード」を有効にしてください。手動編集：Clash Verge Rev / Mihomo Party → サブスクリプション → グローバル拡張上書き設定（Merge）を開き、コード内の PROXY を実際の海外グループ名に必ず置き換えてください（存在しない名前だと読み込みに失敗します）。FlClash / ClashX はルール行のみをコピーし、sing-box / Hiddify / v2rayN は AI への依頼をおすすめします。",
-                en: "Not sure how to edit rules? Click \"Let AI Configure Proxy\" or switch to Global + TUN Mode first. Manual setup: open Clash Verge Rev / Mihomo Party → Profiles → Global Extend Config (Merge) → replace PROXY with an actual overseas proxy group from your profile (otherwise loading fails). For FlClash / ClashX, copy rule lines only; for sing-box / Hiddify / v2rayN, let AI configure it."
+                en: "Not sure how to edit rules? Click \"Review Proxy Tips\" or switch to Global + TUN Mode first. Manual setup: open Clash Verge Rev / Mihomo Party → Profiles → Global Extend Config (Merge) → replace PROXY with an actual overseas proxy group from your profile (otherwise loading fails). For FlClash / ClashX, copy rule lines only; for sing-box / Hiddify / v2rayN, let AI configure it."
             )
         case .clashScript:
             return L(
                 "进阶用法（仅限 Clash Verge Rev）：左侧「订阅」→ 编辑「全局扩展脚本」→ 把 PROXY 替换为真实海外分组名后粘贴保存；看不懂代码请直接点「查看代理配置建议」。",
                 ja: "上級者向け（Clash Verge Rev 専用）：左メニュー「サブスクリプション」→「グローバル拡張スクリプト」を開き、PROXY を実際の海外グループ名に置き換えて貼り付け・保存してください。コード編集に不安がある場合は「プロキシ設定のヒント」をご利用ください。",
-                en: "Advanced (Clash Verge Rev only): open Profiles → Global Extend Script, replace PROXY with your real overseas group name, then paste and save. If unsure, click \"Let AI Configure Proxy\"."
+                en: "Advanced (Clash Verge Rev only): open Profiles → Global Extend Script, replace PROXY with your real overseas group name, then paste and save. If unsure, click \"Review Proxy Tips\"."
             )
         case .surgeSGModule:
             return L(
@@ -140,7 +140,7 @@ enum ProxyClientKind: String, CaseIterable, Equatable {
             return L(
                 "通用规则清单：请将下面规则放到 OpenClash / PassWall / sing-box / Hiddify 规则最前面，并把 PROXY 替换为你的真实海外节点分组名，确认放行 UDP 443；不会改可直接点「查看代理配置建议」。",
                 ja: "汎用ルール一覧：以下のルールを OpenClash / PassWall / sing-box / Hiddify のルール先頭へ配置し、PROXY を実際の海外ノードグループ名に置き換え、UDP 443 が通過することを確認してください。手動設定が難しい場合は「プロキシ設定のヒント」をご利用ください。",
-                en: "Universal rule list: place these rules at the top of OpenClash / PassWall / sing-box / Hiddify, replace PROXY with your real overseas group name, and allow UDP 443. Or click \"Let AI Configure Proxy\"."
+                en: "Universal rule list: place these rules at the top of OpenClash / PassWall / sing-box / Hiddify, replace PROXY with your real overseas group name, and allow UDP 443. Or click \"Review Proxy Tips\"."
             )
         }
     }
@@ -369,15 +369,19 @@ struct EligibilitySnapshot: Equatable {
     }
 
     /// True when `eligibilityd` evaluates Apple's `ChinaPolicy` as active:
-    /// `BEMBIDION == 4`, `AI_LABELING == 4`, or `FOUNDATION_MODELS == 2` (`Not(ChinaPolicy)`) with a China input blocker.
+    /// When `BEMBIDION` or `AI_LABELING` is present (macOS 27.3+), defer strictly to those authoritative domains;
+    /// otherwise fall back to `FOUNDATION_MODELS == 2` matching Apple's exact `ChinaPolicy` (`DEVICE_REGION_CODE == 2 || (COUNTRY_BILLING == 2 && COUNTRY_LOCATION == 2)`).
     var isChinaPolicyActiveByEligibility: Bool {
-        if bembidion?.isEligible == true { return true }
-        if aiLabeling?.isEligible == true { return true }
-        if let fm = foundationModels, fm.answer == 2,
-           (fm.status["OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE"] == 2
-                || fm.status["OS_ELIGIBILITY_INPUT_COUNTRY_BILLING"] == 2
-                || fm.status["OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION"] == 2) {
-            return true
+        if bembidion != nil || aiLabeling != nil {
+            return bembidion?.isEligible == true || aiLabeling?.isEligible == true
+        }
+        if let fm = foundationModels, fm.answer == 2 {
+            let devCN = fm.status["OS_ELIGIBILITY_INPUT_DEVICE_REGION_CODE"] == 2
+            let billingAndLocCN = fm.status["OS_ELIGIBILITY_INPUT_COUNTRY_BILLING"] == 2
+                && fm.status["OS_ELIGIBILITY_INPUT_COUNTRY_LOCATION"] == 2
+            if devCN || billingAndLocCN {
+                return true
+            }
         }
         return false
     }
@@ -961,8 +965,16 @@ struct SystemEnvironmentSnapshot: Equatable {
             && (countrydCombined.contains("CN") || eligibility.countryLocationCodes.contains("CN"))
     }
 
+    /// True when the OS actually ships macOS 27.3+'s China Qwen extension track (never triggered by macOS 26.x FOUNDATION_MODELS alone).
+    var isOnQwenTrackOS: Bool {
+        supportsChinaAITrackOS
+            || eligibility.bembidion != nil
+            || eligibility.aiLabeling != nil
+            || eligibility.isGmsOptedInChinaRegion
+    }
+
     /// True when hardware (`CH/A`), account+location (`CN`+`CN`), or live `eligibilityd`/`gms` state locks Apple Intelligence
-    /// onto the Mainland China (Qwen) track instead of global (`RoW` / ChatGPT).
+    /// onto the Mainland China track instead of global (`RoW` / ChatGPT).
     var isChinaAITrackBlockingChatGPT: Bool {
         eligibility.isChinaAITrackActive
             || regionClass.isChinaMainland
@@ -975,12 +987,14 @@ struct SystemEnvironmentSnapshot: Equatable {
     var isEligibleForQwenBridgeUI: Bool {
         if qwenBridge.installed { return true }
         guard isAppleSilicon else { return false }
-        let onQwenOS = supportsChinaAITrackOS || eligibility.isChinaAITrackActive
-        return onQwenOS && isChinaAITrackBlockingChatGPT
+        return isOnQwenTrackOS && isChinaAITrackBlockingChatGPT
     }
 
     var aiRegionTrackReportCode: String {
         if isChinaAITrackBlockingChatGPT {
+            if !isOnQwenTrackOS {
+                return "CN"
+            }
             return eligibility.hasStaleChinaGmsCacheAfterEligibilityCleared ? "CN_STALE_GMS(Qwen)" : "CN(Qwen)"
         }
         if let gms = eligibility.gmsOptedInRegion, !gms.isEmpty {
@@ -1433,7 +1447,13 @@ enum CompanionParsers {
             }
             return .blocked(detail: "HTTP 403")
         }
-        return .ok(detail: L("连通", ja: "接続OK", en: "Reachable"))
+        if (200...402).contains(statusCode) || statusCode == 404 {
+            return .ok(detail: L("连通", ja: "接続OK", en: "Reachable"))
+        }
+        if [407, 429, 451].contains(statusCode) {
+            return .blocked(detail: "HTTP \(statusCode)")
+        }
+        return .failed(detail: "HTTP \(statusCode)")
     }
 
     static func classifyChatGPTTrace(statusCode: Int, body: String) -> ProbeOutcome {
@@ -1789,7 +1809,7 @@ enum LocalSystemInspector {
 
     static func readQwenBridgeStatus() -> QwenBridgePublicStatus {
         let fm = FileManager.default
-        let hostsText = (try? String(contentsOfFile: "/private/etc/hosts", encoding: .utf8)) ?? ""
+        let hostsText = (try? QwenBridgeHostsBlock.readHostsFileLossless(at: "/private/etc/hosts").content) ?? ""
         let hostsActive = QwenBridgeHostsBlock.containsBlock(in: hostsText)
         let installed = fm.fileExists(atPath: QwenBridgeConstants.helperInstallPath)
             || fm.fileExists(atPath: QwenBridgeConstants.daemonPlistPath)
@@ -1807,7 +1827,7 @@ enum LocalSystemInspector {
         status.hostsActive = hostsActive
 
         if installed {
-            let pidStr = (runReadOnlyCommand("/usr/bin/pgrep", args: ["-f", "\(QwenBridgeConstants.helperInstallPath) serve"]) ?? "")
+            let pidStr = (runReadOnlyCommand("/usr/bin/pgrep", args: ["-u", "0", "-fx", "\(QwenBridgeConstants.helperInstallPath) serve"]) ?? "")
                 .components(separatedBy: .newlines)
                 .first?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1828,8 +1848,9 @@ enum LocalSystemInspector {
                    let cert = QwenBridgeTrustTool.loadCertificate(fromPEMPath: QwenBridgeConstants.publicCACertPath) {
                     status.certTrusted = QwenBridgeTrustTool.sha1Hex(of: cert) == sha1
                         && QwenBridgeTrustTool.isTrustedInAdminDomain(cert)
+                        && QwenBridgeCertTool.isCertificateValid(atPEMPath: QwenBridgeConstants.publicCACertPath, minRemainingDays: 1)
                 } else {
-                    status.certTrusted = inSystemKeychain
+                    status.certTrusted = false
                 }
             } else {
                 status.certTrusted = false
@@ -1865,7 +1886,7 @@ enum LocalSystemInspector {
             guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dlDir) else { return 0 }
             return entries.filter { $0.hasPrefix("com_apple_MobileAsset_UAF_") }.count
         }()
-        let hostsText = (try? String(contentsOfFile: "/etc/hosts", encoding: .utf8)) ?? ""
+        let hostsText = (try? QwenBridgeHostsBlock.readHostsFileLossless(at: "/etc/hosts").content) ?? ""
         let parsed = AppleCDNSpeedupHostsHelper.inspectHostsContent(hostsText)
         return AppleCDNSpeedupState(
             activeUAFDownloadCount: activeCount,
@@ -2165,6 +2186,12 @@ enum LocalSystemInspector {
 // MARK: - Tailored Proxy Rule Generator (Backed by SharedRuleCatalog / rules.json)
 
 enum ProxyRuleGenerator {
+    struct Preview {
+        let text: String
+        let domainCount: Int
+        let processCount: Int
+    }
+
     static func sanitizeGroup(_ raw: String) -> String {
         let cleaned = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2194,10 +2221,20 @@ enum ProxyRuleGenerator {
         proxyGroup: String = "PROXY",
         language: AppLanguage = AppLanguageManager.current
     ) -> String {
-        let active = Set(scenarios.isEmpty ? ScenarioID.allCases : scenarios)
+        preview(client: client, scenarios: scenarios, proxyGroup: proxyGroup, language: language).text
+    }
+
+    static func preview(
+        client: ProxyClientKind,
+        scenarios: [ScenarioID],
+        proxyGroup: String = "PROXY",
+        language: AppLanguage = AppLanguageManager.current
+    ) -> Preview {
+        let active = Set(scenarios)
         let group = sanitizeGroup(proxyGroup)
         let matched = SharedRuleCatalog.sections.filter { !$0.scenarios.isDisjoint(with: active) }
-        let needsAIProcs = active.contains(.appleIntelligence) || active.contains(.chatgptExtension)
+        guard !matched.isEmpty else { return Preview(text: "", domainCount: 0, processCount: 0) }
+        let needsAIProcs = client != .routerTransparent && (active.contains(.appleIntelligence) || active.contains(.chatgptExtension))
 
         var out: [String] = []
         switch client {
@@ -2348,7 +2385,11 @@ enum ProxyRuleGenerator {
                 }
             }
         }
-        return out.joined(separator: "\n")
+        return Preview(
+            text: out.joined(separator: "\n"),
+            domainCount: matched.reduce(0) { $0 + $1.rules.count },
+            processCount: needsAIProcs ? SharedRuleCatalog.aiProcesses.count : 0
+        )
     }
 
     private static func jsonQuoted(_ s: String) -> String {
@@ -2762,15 +2803,15 @@ enum ScenarioEvaluator {
                 blockerReason: step4Blocker,
                 instructions: [
                     L("打开你的代理软件，把「TUN 模式 / 增强模式」开关打开，选一个美国 / 日本等海外节点（Surge 顺便关掉「设为系统代理」；若以前用过 wloc 请关掉 Apple MITM）", ja: "プロキシアプリで「TUN / 拡張モード」を有効にし、米国・日本等の海外ノードを選択します（Surge はシステムプロキシをオフ、旧 wloc の Apple MITM も必ずオフ）", en: "Turn on TUN / Enhanced Mode in your proxy and pick a US/Japan/overseas node (in Surge, disable Set as System Proxy; also turn off any legacy wloc Apple MITM)"),
-                    L("如果开了 TUN 仍不通：最简单是先切「全局（Global）」模式验证；想在规则模式也生效但看不懂配置文件，直接点下方「查看代理配置建议」", ja: "TUN でも接続できない場合はまず「Global」で確認してください。ルールモード設定が難しい場合は下の「プロキシ設定のヒント」を使えます", en: "If TUN still cannot connect, test in Global mode first. For rule mode without manual config editing, click \"Let AI Configure Proxy\" below")
+                    L("如果开了 TUN 仍不通：最简单是先切「全局（Global）」模式验证；想在规则模式也生效但看不懂配置文件，直接点下方「查看代理配置建议」", ja: "TUN でも接続できない場合はまず「Global」で確認してください。ルールモード設定が難しい場合は下の「プロキシ設定のヒント」を使えます", en: "If TUN still cannot connect, test in Global mode first. For rule mode without manual config editing, click \"Review Proxy Tips\" below")
                 ],
                 statusChecks: step4Checks,
                 completed: step4OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Let AI Configure Proxy"), scenario: .appleIntelligence)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Review Proxy Tips"), scenario: .appleIntelligence)
                     : .recheckNow(label: L("我已打开 TUN，重新检测", ja: "TUN をオンにした・再診断", en: "TUN Enabled, Re-check")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断", en: "Re-check Network")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Let AI Configure Proxy"), scenario: .appleIntelligence),
+                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断", en: "Re-check Network")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Review Proxy Tips"), scenario: .appleIntelligence),
                     .refreshPCCDaemons,
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.appleIntelligence, .intlMaps]),
                 ],
@@ -2809,11 +2850,14 @@ enum ScenarioEvaluator {
     // 2. Siri ChatGPT Extension
     private static func evaluateChatGPTExtension(_ s: SystemEnvironmentSnapshot, probesLoading: Bool) -> ScenarioEvaluation {
         let chinaTrackBlocked = s.isChinaAITrackBlockingChatGPT
+        let onQwenOS = s.isOnQwenTrackOS
         let qwenBridgeHealthy = s.qwenBridge.installed && s.qwenBridge.running && s.qwenBridge.hostsActive && s.qwenBridge.certTrusted
         let gptOK = s.probes.chatgpt.isOK
         let siriOK = s.probes.siri.isOK
+        let pccOK = s.probes.pccRelay.isOK
+        let mitmClean = !s.probes.appleMITMDetected
         let tunOK = s.probes.isDaemonTrafficRouted
-        let step1OK = (chinaTrackBlocked && qwenBridgeHealthy) || (!probesLoading && gptOK && tunOK && siriOK)
+        let step1OK = (chinaTrackBlocked && qwenBridgeHealthy) || (!probesLoading && gptOK && tunOK && siriOK && pccOK && mitmClean)
 
         var checks0: [ScenarioCheckItem] = []
         if chinaTrackBlocked {
@@ -2827,28 +2871,44 @@ enum ScenarioEvaluator {
             } else {
                 let trackValue: String = {
                     if s.regionClass.isChinaMainland {
-                        return L("国行 \(s.regionClass.shortBadge)（27.3 扩展栏锁死千问）", ja: "中国本土版 \(s.regionClass.shortBadge)（27.3 は Qwen 固定）", en: "China \(s.regionClass.shortBadge) (27.3 locks extension slot to Qwen)")
+                        return onQwenOS
+                            ? L("国行 \(s.regionClass.shortBadge)（27.3 扩展栏锁死千问）", ja: "中国本土版 \(s.regionClass.shortBadge)（27.3 は Qwen 固定）", en: "China \(s.regionClass.shortBadge) (27.3 locks extension slot to Qwen)")
+                            : L("国行 \(s.regionClass.shortBadge)（需先解锁硬件区码）", ja: "中国本土版 \(s.regionClass.shortBadge)（先に地域コード解除が必要）", en: "China \(s.regionClass.shortBadge) (hardware region unlock required)")
                     }
                     if s.eligibility.effectiveAppStoreRegion == "CN" {
-                        return L("国区账单 CN（命中中国千问轨）", ja: "中国請求アカウント CN（Qwen 枠）", en: "China Billing CN (hits China Qwen track)")
+                        return onQwenOS
+                            ? L("国区账单 CN（命中中国千问轨）", ja: "中国請求アカウント CN（Qwen 枠）", en: "China Billing CN (hits China Qwen track)")
+                            : L("国区账单 CN（需切外区 Apple ID）", ja: "中国請求アカウント CN（海外 Apple Account が必要）", en: "China Billing CN (switch to overseas Apple Account)")
                     }
-                    if s.eligibility.hasStaleChinaGmsCacheAfterEligibilityCleared {
+                    if onQwenOS && s.eligibility.hasStaleChinaGmsCacheAfterEligibilityCleared {
                         return L("资格已脱离，扩展缓存仍为千问（需刷新并重启）", ja: "資格解除済み・Qwen キャッシュ残留（更新＋再起動）", en: "Eligibility cleared, Qwen cache remains (refresh & restart)")
                     }
-                    return L("中国大陆轨（千问 / Qwen）", ja: "中国本土枠（Qwen）", en: "China Mainland Track (Qwen)")
+                    return onQwenOS
+                        ? L("中国大陆轨（千问 / Qwen）", ja: "中国本土枠（Qwen）", en: "China Mainland Track (Qwen)")
+                        : L("中国大陆地区限制（需切海外地区与定位）", ja: "中国本土地域制限（海外設定・位置切替が必要）", en: "China Mainland region restriction (switch region & location)")
                 }()
-                checks0.append(ScenarioCheckItem(
-                    title: L("AI 区域轨道（千问 → ChatGPT）", ja: "AI リージョン枠（Qwen → ChatGPT）", en: "AI Region Track (Qwen → ChatGPT)"),
-                    value: trackValue,
-                    status: .fail,
-                    hint: s.regionClass.isChinaMainland
+                let trackHint: String = {
+                    if !onQwenOS {
+                        return s.regionClass.isChinaMainland
+                            ? L("先使用内置 RegionSpoof 解锁国行区码并重启，即可在系统设置中开启 ChatGPT 扩展。", ja: "内蔵 RegionSpoof で地域コードを解除して再起動すると、システム設定で ChatGPT 拡張を有効にできます。", en: "Unlock the China hardware region with built-in RegionSpoof and restart to enable the ChatGPT extension in System Settings.")
+                            : L("切换到外区 Apple ID 与海外定位并重启 1 次 Mac，即可启用 ChatGPT 扩展。", ja: "海外 Apple Account と海外位置へ切り替えて Mac を 1 回再起動すると ChatGPT 拡張を利用できます。", en: "Switch to an overseas Apple Account and overseas location, then restart your Mac once to enable the ChatGPT extension.")
+                    }
+                    return s.regionClass.isChinaMainland
                         ? L("可走「内置 RegionSpoof 切海外真 ChatGPT 轨」，也可点底部「免关 SIP 千问借壳」直接把千问换成 GPT / Claude / Gemini。", ja: "内蔵 RegionSpoof で海外 ChatGPT 枠へ切替えるか、下部の「SIP 不要 Qwen ブリッジ」で GPT / Claude / Gemini へ直接転送できます。", en: "Use built-in RegionSpoof to switch to the overseas ChatGPT track, or use Zero-SIP Qwen Bridge below to route Qwen directly to GPT / Claude / Gemini.")
                         : L("脱离中国账单/定位并刷新资格后重启 1 次 Mac，27.3 会自动重置扩展把千问切换为 ChatGPT。", ja: "中国の請求地域・位置を解除して資格を更新し Mac を 1 回再起動すると、27.3 が自動で Qwen から ChatGPT へ切り替えます。", en: "After clearing China billing/location and refreshing eligibility, restart your Mac once so macOS 27.3 resets the extension from Qwen to ChatGPT.")
+                }()
+                checks0.append(ScenarioCheckItem(
+                    title: onQwenOS
+                        ? L("AI 区域轨道（千问 → ChatGPT）", ja: "AI リージョン枠（Qwen → ChatGPT）", en: "AI Region Track (Qwen → ChatGPT)")
+                        : L("AI 硬件区码与地区资格", ja: "AI 地域コード・資格", en: "AI Region & Eligibility"),
+                    value: trackValue,
+                    status: .fail,
+                    hint: trackHint
                 ))
             }
         }
 
-        let checks1: [ScenarioCheckItem] = [
+        var checks1: [ScenarioCheckItem] = [
             ScenarioCheckItem(
                 title: L("OpenAI 地区与连通性（chatgpt.com）", ja: "OpenAI 地域・接続性（chatgpt.com）", en: "OpenAI Region & Connectivity (chatgpt.com)"),
                 value: probesLoading ? L("探测中…", ja: "診断中…", en: "Probing…") : s.probes.chatgpt.shortText,
@@ -2856,38 +2916,64 @@ enum ScenarioEvaluator {
                 hint: gptOK || probesLoading ? nil : L("OpenAI 独立校验出口 IP，请切至美/日/新等支持节点（避开香港与大陆）。", ja: "OpenAI は独自に出口 IP を判定します。米国・日本・シンガポール等の対応ノードへ切り替えてください（香港・中国本土は不可）。", en: "OpenAI checks exit IP independently. Switch to a US, Japan, or Singapore node (avoid Hong Kong and Mainland China).")
             ),
             ScenarioCheckItem(
-                title: L("代理模式与 Siri 后端", ja: "プロキシモード・Siri 接続", en: "Proxy Mode & Siri Backend"),
-                value: probesLoading ? L("探测中…", ja: "診断中…", en: "Probing…") : "\(s.probes.proxyMode.shortLabel) · Siri=\(s.probes.siri.shortText)",
-                status: probesLoading ? .pending : ((tunOK && siriOK) ? .pass : .fail),
-                hint: (tunOK && siriOK) || probesLoading ? nil : L("SiriPreferenceExtension 进程不走普通 HTTP 代理，必须开 TUN 并放行进程规则。", ja: "SiriPreferenceExtension は通常の HTTP プロキシを通らないため、TUN 有効化とプロセスルールが必要です。", en: "SiriPreferenceExtension bypasses regular HTTP proxies; TUN mode and process rules are required.")
+                title: L("代理模式与 Siri / PCC 中继", ja: "プロキシモード・Siri / PCC 中継", en: "Proxy Mode & Siri / PCC Relay"),
+                value: probesLoading ? L("探测中…", ja: "診断中…", en: "Probing…") : "\(s.probes.proxyMode.shortLabel) · Siri=\(s.probes.siri.shortText) · PCC=\(s.probes.pccRelay.shortText)",
+                status: probesLoading ? .pending : ((tunOK && siriOK && pccOK) ? .pass : .fail),
+                hint: (tunOK && siriOK && pccOK) || probesLoading ? nil : L("Siri 扩展与匿名 ChatGPT 转发走底层守护进程及 apple-relay，必须开 TUN 并置顶规则。", ja: "Siri 拡張や未ログイン ChatGPT はシステムデーモンと apple-relay を使うため、TUN 有効化とルール先頭配置が必要です。", en: "Siri Extension and relayed ChatGPT traffic use system daemons and apple-relay; TUN mode and prioritized rules are required.")
             ),
         ]
+        if s.probes.appleMITMDetected {
+            checks1.append(ScenarioCheckItem(
+                title: L("Apple 域名 HTTPS MITM 拦截", ja: "Apple ドメイン HTTPS MITM 傍受", en: "Apple HTTPS MITM Intercept"),
+                value: L("已检出拦截（签发者：\(s.probes.appleTLSIssuer ?? "自定义根证书")）", ja: "傍受を検出（発行元：\(s.probes.appleTLSIssuer ?? "カスタムルート証明書")）", en: "Intercept detected (Issuer: \(s.probes.appleTLSIssuer ?? "Custom Root CA"))"),
+                status: .fail,
+                hint: L("Apple 域名 HTTPS MITM 会阻断苹果中继导致 ChatGPT 不可用，请彻底关闭。", ja: "Apple ドメインへの HTTPS MITM は中継通信を遮断し ChatGPT が利用不可になります。必ずオフにしてください。", en: "Apple HTTPS MITM breaks Apple Relay and causes ChatGPT unavailable errors; disable it completely.")
+            ))
+        }
 
         let step0Blocker: String? = {
             guard chinaTrackBlocked else { return nil }
             if !s.eligibilityLockedFiles.isEmpty {
-                return L("旧方案资格文件被只读锁定，无法脱离千问轨；先一键解锁并刷新资格", ja: "旧方式の資格ファイルロックにより Qwen 枠から抜けられません。先にロック解除＆更新してください", en: "Legacy read-only lock on eligibility files prevents leaving the Qwen track; unlock and refresh eligibility first")
+                return onQwenOS
+                    ? L("旧方案资格文件被只读锁定，无法脱离千问轨；先一键解锁并刷新资格", ja: "旧方式の資格ファイルロックにより Qwen 枠から抜けられません。先にロック解除＆更新してください", en: "Legacy read-only lock on eligibility files prevents leaving the Qwen track; unlock and refresh eligibility first")
+                    : L("旧方案资格文件被只读锁定，先一键解锁并刷新资格", ja: "旧方式の資格ファイルロックが残っています。先にロック解除＆更新してください", en: "Legacy read-only lock on eligibility files; unlock and refresh eligibility first")
             }
             if s.regionClass.isChinaMainland {
-                return L("国行 CH/A 命中中国千问轨，先安装内置 RegionSpoof 伪装区码并重启切回海外轨", ja: "中国本土版 CH/A は Qwen 枠に固定されます。内蔵 RegionSpoof で地域コードを偽装して海外枠へ切り替えてください", en: "China CH/A hits the China Qwen track; install built-in RegionSpoof and restart to switch overseas")
+                return onQwenOS
+                    ? L("国行 CH/A 命中中国千问轨，先安装内置 RegionSpoof 伪装区码并重启切回海外轨", ja: "中国本土版 CH/A は Qwen 枠に固定されます。内蔵 RegionSpoof で地域コードを偽装して海外枠へ切り替えてください", en: "China CH/A hits the China Qwen track; install built-in RegionSpoof and restart to switch overseas")
+                    : L("国行 CH/A 受硬件区码限制，先安装内置 RegionSpoof 伪装区码并重启", ja: "中国本土版 CH/A はハードウェア地域コード制限があります。内蔵 RegionSpoof を導入し再起動してください", en: "China CH/A is hardware-region gated; install built-in RegionSpoof and restart")
             }
             if s.eligibility.effectiveAppStoreRegion == "CN" {
-                return L("当前「媒体与购买项目」为国区 CN，会命中千问轨；先切外区 Apple ID（免关 SIP）", ja: "「メディアと購入」が中国（CN）のため Qwen 枠になります。海外 Apple Account へ切り替えてください（SIP 不要）", en: "Media & Purchases is set to China (CN), which triggers the Qwen track; switch to an overseas Apple Account (no SIP change)")
+                return onQwenOS
+                    ? L("当前「媒体与购买项目」为国区 CN，会命中千问轨；先切外区 Apple ID（免关 SIP）", ja: "「メディアと購入」が中国（CN）のため Qwen 枠になります。海外 Apple Account へ切り替えてください（SIP 不要）", en: "Media & Purchases is set to China (CN), which triggers the Qwen track; switch to an overseas Apple Account (no SIP change)")
+                    : L("当前「媒体与购买项目」为国区 CN，先切外区 Apple ID（免关 SIP）", ja: "「メディアと購入」が中国（CN）です。海外 Apple Account へ切り替えてください（SIP 不要）", en: "Media & Purchases is set to China (CN); switch to an overseas Apple Account (no SIP change)")
             }
             if s.hasRegionSpoofKext && s.eligibility.isChinaPolicyActiveByEligibility {
-                return L("升级 27.3 后资格仍滞留在千问轨，刷新 AI 资格并重启 1 次 Mac 即可自动切回 ChatGPT", ja: "macOS 27.3 更新後に資格が Qwen 枠のまま残っています。AI 資格を更新して Mac を 1 回再起動すると ChatGPT へ戻ります", en: "Eligibility is still cached on the Qwen track after updating to 27.3; refresh AI eligibility and restart your Mac once for ChatGPT")
+                return onQwenOS
+                    ? L("升级 27.3 后资格仍滞留在千问轨，刷新 AI 资格并重启 1 次 Mac 即可自动切回 ChatGPT", ja: "macOS 27.3 更新後に資格が Qwen 枠のまま残っています。AI 資格を更新して Mac を 1 回再起動すると ChatGPT へ戻ります", en: "Eligibility is still cached on the Qwen track after updating to 27.3; refresh AI eligibility and restart your Mac once for ChatGPT")
+                    : L("区码扩展已安装，刷新 AI 资格并重启 1 次 Mac 即可生效", ja: "地域コード拡張は導入済みです。AI 資格を更新して Mac を 1 回再起動してください", en: "RegionSpoof is installed; refresh AI eligibility and restart your Mac once to apply")
             }
             if s.countrydCombined.contains("CN") {
-                return L("定位国家码仍为 CN，锁定海外定位并重启 1 次 Mac 即可脱离千问轨", ja: "位置国コードが CN のままです。海外位置をロックして Mac を 1 回再起動してください", en: "Location country code is still CN; lock an overseas location and restart your Mac once to leave the Qwen track")
+                return onQwenOS
+                    ? L("定位国家码仍为 CN，锁定海外定位并重启 1 次 Mac 即可脱离千问轨", ja: "位置国コードが CN のままです。海外位置をロックして Mac を 1 回再起動してください", en: "Location country code is still CN; lock an overseas location and restart your Mac once to leave the Qwen track")
+                    : L("定位国家码仍为 CN，锁定海外定位并重启 1 次 Mac", ja: "位置国コードが CN のままです。海外位置をロックして Mac を 1 回再起動してください", en: "Location country code is still CN; lock an overseas location and restart your Mac once")
             }
-            return L("系统扩展缓存仍停留在千问（CN），刷新服务并重启 1 次 Mac 即可重置为 ChatGPT", ja: "拡張キャッシュが Qwen（CN）のままです。サービスを更新し Mac を 1 回再起動すると ChatGPT へ切り替わります", en: "Extension cache is still on Qwen (CN); refresh services and restart your Mac once to reset to ChatGPT")
+            return onQwenOS
+                ? L("系统扩展缓存仍停留在千问（CN），刷新服务并重启 1 次 Mac 即可重置为 ChatGPT", ja: "拡張キャッシュが Qwen（CN）のままです。サービスを更新し Mac を 1 回再起動すると ChatGPT へ切り替わります", en: "Extension cache is still on Qwen (CN); refresh services and restart your Mac once to reset to ChatGPT")
+                : L("刷新服务并重启 1 次 Mac 后再检查系统设置中的 ChatGPT 扩展", ja: "サービスを更新し Mac を 1 回再起動してからシステム設定で ChatGPT 拡張を確認してください", en: "Refresh services and restart your Mac once, then check the ChatGPT extension in System Settings")
         }()
 
         let step1Blocker: String? = {
-            if probesLoading { return L("正在探测 OpenAI 出口地区与 Siri 连通性…", ja: "OpenAI の出口地域と Siri 接続を診断中…", en: "Probing OpenAI exit region and Siri connectivity…") }
-            if !tunOK { return L("当前仅开系统代理，SiriPreferenceExtension 进程无法被接管", ja: "システムプロキシのみのため SiriPreferenceExtension を制御できません", en: "System proxy only; SiriPreferenceExtension cannot be routed without TUN") }
+            if probesLoading { return L("正在探测 OpenAI 出口地区与 Siri / PCC 连通性…", ja: "OpenAI の出口地域と Siri / PCC 接続を診断中…", en: "Probing OpenAI exit region and Siri / PCC connectivity…") }
+            if !mitmClean { return L("检测到 Apple 域名 HTTPS MITM 解密，会阻断苹果中继导致 ChatGPT 不可用", ja: "Apple ドメインの HTTPS MITM 復号を検出しました。中継通信が遮断されます", en: "Apple HTTPS MITM decryption detected, which breaks Apple Relay for ChatGPT") }
+            if !tunOK {
+                return s.probes.proxyMode == .systemProxyOnly
+                    ? L("当前仅开系统代理，SiriPreferenceExtension 进程无法被接管", ja: "システムプロキシのみのため SiriPreferenceExtension を制御できません", en: "System proxy only; SiriPreferenceExtension cannot be routed without TUN")
+                    : L("当前未检测到海外代理出口，请开启代理 TUN / 增强模式并切海外节点", ja: "海外プロキシ出口を検出できません。TUN / 拡張モードを有効にし海外ノードへ切り替えてください", en: "No overseas proxy exit detected; enable TUN / Enhanced Mode and pick an overseas node")
+            }
             if !gptOK { return L("OpenAI 接口状态异常（\(s.probes.chatgpt.shortText)），请更换美/日/新节点并置顶规则", ja: "OpenAI 接続が異常です（\(s.probes.chatgpt.shortText)）。米国・日本・シンガポール等のノードへ変更してください", en: "OpenAI endpoint issue (\(s.probes.chatgpt.shortText)); switch to a US/Japan/Singapore node and prioritize rules") }
             if !siriOK { return L("Siri 后端（guzzoni.apple.com）不可达", ja: "Siri サーバー（guzzoni.apple.com）へ到達できません", en: "Siri backend (guzzoni.apple.com) is unreachable") }
+            if !pccOK { return L("Apple 私有云中继（apple-relay）不可达，未登录或中继调用 ChatGPT 会报不可用", ja: "Apple 中継（apple-relay）へ到達できず、ChatGPT 拡張が利用不可になります", en: "Apple Relay (apple-relay) is unreachable, causing ChatGPT unavailable errors") }
             return nil
         }()
 
@@ -2932,15 +3018,15 @@ enum ScenarioEvaluator {
                 blockerReason: step1Blocker,
                 instructions: [
                     L("在代理软件开启「TUN / 增强模式」，节点选美国 / 日本 / 新加坡（OpenAI 不支持香港与大陆）", ja: "プロキシアプリで「TUN / 拡張モード」をオンにし、米国・日本・シンガポール等を選択します（香港・中国本土は OpenAI 非対応）", en: "Enable TUN / Enhanced Mode in your proxy and choose a US, Japan, or Singapore node (OpenAI does not support Hong Kong or Mainland China)"),
-                    L("如果规则模式下仍受限：最省事是先切「全局（Global）」测试，或点下方「查看代理配置建议」把 ChatGPT 规则加上", ja: "ルールモードで制限される場合はまず「Global」でテストするか、下の「プロキシ設定のヒント」で ChatGPT ルールを追加してください", en: "If still blocked in rule mode, test in Global mode first or click \"Let AI Configure Proxy\" below to add ChatGPT rules")
+                    L("如果规则模式下仍受限：最省事是先切「全局（Global）」测试，或点下方「查看代理配置建议」把 ChatGPT 规则加上", ja: "ルールモードで制限される場合はまず「Global」でテストするか、下の「プロキシ設定のヒント」で ChatGPT ルールを追加してください", en: "If still blocked in rule mode, test in Global mode first or click \"Review Proxy Tips\" below to add ChatGPT rules")
                 ],
                 statusChecks: checks1,
                 completed: step1OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Let AI Configure Proxy"), scenario: .chatgptExtension)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Review Proxy Tips"), scenario: .chatgptExtension)
                     : .recheckNow(label: L("我已开 TUN 并换节点，重新检测", ja: "TUN・ノード切替済み・再診断", en: "TUN & Node Ready, Re-check")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Let AI Configure Proxy"), scenario: .chatgptExtension),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Review Proxy Tips"), scenario: .chatgptExtension),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.chatgptExtension, .appleIntelligence]),
                 ],
                 relatedProxySection: true
@@ -2956,7 +3042,7 @@ enum ScenarioEvaluator {
                     : L("已手动确认开启", ja: "手動確認済み", en: "Manually confirmed"),
                 blockerReason: (chinaTrackBlocked && qwenBridgeHealthy)
                     ? L("本地桥接已在运行，但系统设置尚未开启「使用千问」；不开启时直接问 Siri 会卡在「正在处理…」", ja: "ブリッジは稼働中ですがシステム設定の「Qwen を使用」がオフのため、Siri が処理中で止まります", en: "Local bridge is running, but \"Use Qwen\" is off in System Settings — Siri will hang on \"Working…\" until enabled")
-                    : L("打开系统设置启用 ChatGPT 扩展；若曾报 unavailable，临时全局关开一次开关即可", ja: "システム設定で ChatGPT 拡張を有効にしてください（unavailable と出た場合は一時的に Global でオフ→オン）", en: "Enable the ChatGPT extension in System Settings; if it shows unavailable, toggle it off and on under Global mode"),
+                    : L("打开系统设置启用 ChatGPT 扩展；若报不可用，先在扩展里登录 ChatGPT，仍不行再临时全局关开一次", ja: "システム設定で ChatGPT 拡張を有効化。利用不可と出る場合は先に ChatGPT へログインし、改善しなければ一時的に Global でオフ→オン", en: "Enable ChatGPT in System Settings; if unavailable, sign in to ChatGPT first or briefly toggle it off and on under Global mode"),
                 instructions: (chinaTrackBlocked && qwenBridgeHealthy)
                     ? [
                         L("打开「系统设置 → Apple 智能与 Siri → 扩展 → 千问」，开启「使用千问」并完成登录", ja: "「システム設定 → Apple Intelligence と Siri → 拡張機能 → Qwen」で「Qwen を使用」をオンにしてサインインします", en: "Open System Settings → Apple Intelligence & Siri → Extensions → Qwen, turn on \"Use Qwen\" and sign in"),
@@ -3097,15 +3183,15 @@ enum ScenarioEvaluator {
                 blockerReason: step2Blocker,
                 instructions: [
                     L("在代理软件打开「TUN / 增强模式」，选美国 / 英国 / 加拿大 / 澳大利亚节点（不开 TUN 时图片常加载空白）", ja: "プロキシで「TUN / 拡張モード」をオンにし、US / GB / CA / AU ノードを選択します（TUN オフ時は画像が読み込まれにくい）", en: "Enable TUN / Enhanced Mode in your proxy and pick a US, GB, CA, or AU node (images often load blank without TUN)"),
-                    L("如果规则模式下出口仍显示 CN：先切「全局（Global）」立刻就能看；不想一直开全局，点下方「查看代理配置建议」", ja: "ルールモードで出口が CN のままなら一時的に Global で確認するか、下の「プロキシ設定のヒント」をご利用ください", en: "If rule mode still exits as CN, test in Global mode first or click \"Let AI Configure Proxy\" below")
+                    L("如果规则模式下出口仍显示 CN：先切「全局（Global）」立刻就能看；不想一直开全局，点下方「查看代理配置建议」", ja: "ルールモードで出口が CN のままなら一時的に Global で確認するか、下の「プロキシ設定のヒント」をご利用ください", en: "If rule mode still exits as CN, test in Global mode first or click \"Review Proxy Tips\" below")
                 ],
                 statusChecks: checks2,
                 completed: step2OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Let AI Configure Proxy"), scenario: .appleNews)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Review Proxy Tips"), scenario: .appleNews)
                     : .recheckNow(label: L("我已开 TUN，重新检测", ja: "TUN をオンにした・再診断", en: "TUN Enabled, Re-check")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断", en: "Re-check Network")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Let AI Configure Proxy"), scenario: .appleNews),
+                    tunOK ? .recheckNow(label: L("重新检测网络", ja: "ネットワーク再診断", en: "Re-check Network")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Review Proxy Tips"), scenario: .appleNews),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.appleNews, .intlMaps]),
                 ],
                 relatedProxySection: true
@@ -3186,15 +3272,15 @@ enum ScenarioEvaluator {
                 blockerReason: step1Blocker,
                 instructions: [
                     L("在代理软件打开「TUN / 增强模式」并选海外节点（不开 TUN 时苹果地图容易出现黑色网格）", ja: "プロキシで「TUN / 拡張モード」をオンにして海外ノードを選びます（TUN オフ時は黒タイルが発生しやすくなります）", en: "Enable TUN / Enhanced Mode in your proxy and pick an overseas node (Apple Maps often shows black tiles without TUN)"),
-                    L("若规则模式下出口仍是 CN：可先切「全局（Global）」测试，或点下方「查看代理配置建议」把苹果地图域名加到规则里", ja: "ルールモードで出口が CN のままなら Global で確認するか、下の「プロキシ設定のヒント」でマップ用ルールを追加してください", en: "If rule mode still exits as CN, test in Global mode or click \"Let AI Configure Proxy\" below to add Maps domains")
+                    L("若规则模式下出口仍是 CN：可先切「全局（Global）」测试，或点下方「查看代理配置建议」把苹果地图域名加到规则里", ja: "ルールモードで出口が CN のままなら Global で確認するか、下の「プロキシ設定のヒント」でマップ用ルールを追加してください", en: "If rule mode still exits as CN, test in Global mode or click \"Review Proxy Tips\" below to add Maps domains")
                 ],
                 statusChecks: checks1,
                 completed: step1OK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Let AI Configure Proxy"), scenario: .intlMaps)
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Review Proxy Tips"), scenario: .intlMaps)
                     : .recheckNow(label: L("我已开 TUN，重新检测", ja: "TUN をオンにした・再診断", en: "TUN Enabled, Re-check")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Let AI Configure Proxy"), scenario: .intlMaps),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Review Proxy Tips"), scenario: .intlMaps),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.intlMaps]),
                 ],
                 relatedProxySection: true
@@ -3279,15 +3365,15 @@ enum ScenarioEvaluator {
                 blockerReason: netOK ? nil : (probesLoading ? L("正在探测连通性…", ja: "接続を診断中…", en: "Probing connectivity…") : L("请打开代理 TUN 模式并让搜索建议走海外", ja: "プロキシの TUN モードを有効にし、検索候補を海外経由にしてください", en: "Enable proxy TUN mode and route Spotlight suggestions overseas")),
                 instructions: [
                     L("打开代理软件的「TUN / 增强模式」并选海外节点", ja: "プロキシアプリで「TUN / 拡張モード」をオンにし、海外ノードを選びます", en: "Enable TUN / Enhanced Mode in your proxy and pick an overseas node"),
-                    L("若规则模式下聚焦搜索仍不出现海外百科卡片，点下方「查看代理配置建议」即可", ja: "ルールモードで海外ナレッジカードが出ない場合は、下の「プロキシ設定のヒント」をご利用ください", en: "If Spotlight knowledge cards still do not appear in rule mode, click \"Let AI Configure Proxy\" below")
+                    L("若规则模式下聚焦搜索仍不出现海外百科卡片，点下方「查看代理配置建议」即可", ja: "ルールモードで海外ナレッジカードが出ない場合は、下の「プロキシ設定のヒント」をご利用ください", en: "If Spotlight knowledge cards still do not appear in rule mode, click \"Review Proxy Tips\" below")
                 ],
                 statusChecks: checks2,
                 completed: netOK,
                 primaryAction: tunOK
-                    ? .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Let AI Configure Proxy"), scenario: .spotlightWeather)
+                    ? .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Review Proxy Tips"), scenario: .spotlightWeather)
                     : .recheckNow(label: L("我已开 TUN，重新检测", ja: "TUN をオンにした・再診断", en: "TUN Enabled, Re-check")),
                 secondaryActions: [
-                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Let AI Configure Proxy"), scenario: .spotlightWeather),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "プロキシ設定のヒント", en: "Review Proxy Tips"), scenario: .spotlightWeather),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.spotlightWeather]),
                 ],
                 relatedProxySection: true
@@ -3309,6 +3395,9 @@ enum ScenarioEvaluator {
     // 6. iCloud+ Private Relay (decoupled from AppleLocale; uses real iCloudCountryCode from eligibility_inputs!)
     private static func evaluatePrivateRelay(_ s: SystemEnvironmentSnapshot, probesLoading: Bool) -> ScenarioEvaluation {
         let relayOK = s.probes.privateRelay.isOK
+        let tunOK = s.probes.isDaemonTrafficRouted
+        let pepOK = s.probes.pepGcc != nil && s.probes.pepGcc != "CN"
+        let step2OK = !probesLoading && relayOK && tunOK && pepOK
         let iCloudCC = s.eligibility.effectiveICloudRegion
         let iCloudOK: Bool? = iCloudCC.map { $0 != "CN" }
 
@@ -3322,12 +3411,34 @@ enum ScenarioEvaluator {
         ]
         let checks2: [ScenarioCheckItem] = [
             ScenarioCheckItem(
+                title: L("代理模式与 Apple 出口（pep/gcc）", ja: "プロキシモード・Apple 出口（pep/gcc）", en: "Proxy Mode & Apple Exit (pep/gcc)"),
+                value: probesLoading ? L("探测中…", ja: "診断中…", en: "Probing…") : "\(s.probes.proxyMode.shortLabel) · \(s.probes.pepGcc ?? L("不可用", ja: "利用不可", en: "Unavailable"))",
+                status: probesLoading ? .pending : ((tunOK && pepOK) ? .pass : .fail),
+                hint: (tunOK && pepOK) || probesLoading ? nil : L("私密代理守护进程不走普通 HTTP 代理，需开启 TUN + UDP 并让 ls.apple.com 走外区节点。", ja: "プライベートリレーは通常の HTTP プロキシを通らないため、TUN + UDP を有効にして ls.apple.com を海外経由にしてください。", en: "Private Relay daemons bypass HTTP system proxies; enable TUN + UDP and route ls.apple.com through a non-China node.")
+            ),
+            ScenarioCheckItem(
                 title: L("Private Relay 中继（mask-api.icloud.com）", ja: "プライベートリレー中継（mask-api.icloud.com）", en: "Private Relay Endpoint (mask-api.icloud.com)"),
                 value: probesLoading ? L("探测中…", ja: "診断中…", en: "Probing…") : s.probes.privateRelay.shortText,
                 status: probesLoading ? .pending : (relayOK ? .pass : .fail),
-                hint: relayOK || probesLoading ? nil : L("需在代理规则放行 mask-api.icloud.com、mask.icloud.com 及 *.apple-dns.net。", ja: "プロキシルールで mask-api.icloud.com・mask.icloud.com・*.apple-dns.net を海外経由にしてください。", en: "Allow mask-api.icloud.com, mask.icloud.com, and *.apple-dns.net through your proxy rules.")
+                hint: relayOK || probesLoading ? nil : L("需在代理规则置顶 ls.apple.com、mask-api.icloud.com、mask.icloud.com 及 *.apple-dns.net。", ja: "プロキシルール先頭に ls.apple.com・mask-api.icloud.com・mask.icloud.com・*.apple-dns.net を配置してください。", en: "Prioritize ls.apple.com, mask-api.icloud.com, mask.icloud.com, and *.apple-dns.net in your proxy rules.")
             ),
         ]
+
+        let step2Blocker: String? = {
+            if probesLoading { return L("正在探测中继与出口连通性…", ja: "リレーと出口の接続を診断中…", en: "Probing relay and exit connectivity…") }
+            if !tunOK {
+                return s.probes.proxyMode == .systemProxyOnly
+                    ? L("当前仅开系统代理，私密代理系统服务需开启代理 TUN / 增强模式（含 UDP）", ja: "システムプロキシのみのため、TUN / 拡張モード（UDP 含む）が必要です", en: "System proxy only; Private Relay daemons require TUN / Enhanced Mode (with UDP)")
+                    : L("当前未检测到海外代理出口，请开启代理 TUN / 增强模式（含 UDP）并切外区节点", ja: "海外プロキシ出口を検出できません。TUN / 拡張モード（UDP 含む）を有効にし海外ノードへ切り替えてください", en: "No overseas proxy exit detected; enable TUN / Enhanced Mode (with UDP) and pick an overseas node")
+            }
+            if !pepOK {
+                return s.probes.pepGcc == nil
+                    ? L("Apple 出口检测超时，请重新检测", ja: "Apple 出口の診断がタイムアウトしました。再診断してください", en: "Apple exit check timed out — please re-check")
+                    : L("Apple 出口检测为 \(s.probes.pepGcc!)，需把 ls.apple.com 与 mask-api.icloud.com 指向外区节点", ja: "Apple 出口が \(s.probes.pepGcc!) です。ls.apple.com と mask-api.icloud.com を海外ノードへ向けてください", en: "Apple exit is \(s.probes.pepGcc!); route ls.apple.com and mask-api.icloud.com through a non-China node")
+            }
+            if !relayOK { return L("mask-api.icloud.com 当前不可达，可能被代理规则拦截或直连失败", ja: "mask-api.icloud.com に到達できません。プロキシルールで遮断されている可能性があります", en: "mask-api.icloud.com is currently unreachable; it may be blocked by proxy rules or direct routing") }
+            return nil
+        }()
 
         let steps: [ScenarioStep] = [
             ScenarioStep(
@@ -3351,19 +3462,19 @@ enum ScenarioEvaluator {
             ScenarioStep(
                 id: "relay.step2",
                 number: 2,
-                title: L("确保代理允许私密代理中继（mask.icloud.com）连通", ja: "プロキシでプライベートリレー中継（mask.icloud.com）を通過させる", en: "Allow Private Relay Domains (mask.icloud.com) in Proxy"),
-                doneSummary: L("mask.icloud.com 连通正常", ja: "mask.icloud.com 接続OK", en: "mask.icloud.com reachable"),
-                blockerReason: (!probesLoading && !relayOK)
-                    ? L("mask.icloud.com 当前不可达，可能被代理规则拦截或直连失败", ja: "mask.icloud.com に到達できません。プロキシルールで遮断されている可能性があります", en: "mask.icloud.com is currently unreachable; it may be blocked by proxy rules or direct routing")
-                    : (probesLoading ? L("正在探测中继连通性…", ja: "リレー接続を診断中…", en: "Probing relay connectivity…") : nil),
+                title: L("开启代理 TUN（含 UDP）并放行私密代理中继与 ls.apple.com", ja: "プロキシの TUN（UDP 含む）を有効にしリレーと ls.apple.com を通過させる", en: "Enable Proxy TUN (with UDP) & Allow Private Relay + ls.apple.com"),
+                doneSummary: L("\(s.probes.proxyMode.shortLabel) · 出口 \(s.probes.pepGcc ?? "海外") · 中继连通", ja: "\(s.probes.proxyMode.shortLabel) · 出口 \(s.probes.pepGcc ?? "海外") · リレーOK", en: "\(s.probes.proxyMode.shortLabel) · Exit \(s.probes.pepGcc ?? "Overseas") · Relay OK"),
+                blockerReason: step2Blocker,
                 instructions: [
-                    L("先确认海外代理节点正常连通；若仍不通，点下方「查看代理配置建议」帮你在规则里放行即可", ja: "海外ノードの接続を確認し、解消しない場合は下の「プロキシ設定のヒント」でリレードメインを通過させてください", en: "Ensure your overseas proxy node is connected; if still unreachable, click \"Let AI Configure Proxy\" below")
+                    L("打开代理 TUN / 增强模式（节点支持 UDP）并置顶 ls.apple.com 与 mask-*.icloud.com；若仍不通点下方「查看代理配置建议」", ja: "TUN / 拡張モード（UDP 対応ノード）を有効にして ls.apple.com と mask-*.icloud.com を先頭に配置してください", en: "Enable TUN / Enhanced Mode (with UDP) and prioritize ls.apple.com and mask-*.icloud.com, or click \"Review Proxy Tips\" below")
                 ],
                 statusChecks: checks2,
-                completed: !probesLoading && relayOK,
-                primaryAction: .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Let AI Configure Proxy"), scenario: .privateRelay),
+                completed: step2OK,
+                primaryAction: tunOK
+                    ? .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Review Proxy Tips"), scenario: .privateRelay)
+                    : .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")),
                 secondaryActions: [
-                    .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")),
+                    tunOK ? .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")) : .copyAIProxyFix(label: L("查看代理配置建议", ja: "AI にプロキシ設定を任せる", en: "Review Proxy Tips"), scenario: .privateRelay),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.privateRelay]),
                 ],
                 relatedProxySection: true
@@ -3435,11 +3546,11 @@ enum ScenarioEvaluator {
                     : (probesLoading ? L("正在探测网络出口…", ja: "出口を診断中…", en: "Probing network exit…") : nil),
                 instructions: [
                     L("在代理软件切换到你外区 Apple ID 对应的地区节点（如美区选美国节点），或临时切「全局」测试", ja: "プロキシで海外 Apple Account と同じ地域のノード（日本アカウントなら日本ノード等）を選ぶか、一時的に Global で確認します", en: "Select a proxy node matching your overseas Apple Account region (e.g., US node for US account), or test in Global mode"),
-                    L("想在规则模式下自动分流 TV+ / 图书 / 播客，直接点下方「查看代理配置建议」", ja: "ルールモードで TV+ / ブック / Podcast を自動振り分けしたい場合は、下の「プロキシ設定のヒント」をご利用ください", en: "To auto-route TV+ / Books / Podcasts in rule mode, click \"Let AI Configure Proxy\" below")
+                    L("想在规则模式下自动分流 TV+ / 图书 / 播客，直接点下方「查看代理配置建议」", ja: "ルールモードで TV+ / ブック / Podcast を自動振り分けしたい場合は、下の「プロキシ設定のヒント」をご利用ください", en: "To auto-route TV+ / Books / Podcasts in rule mode, click \"Review Proxy Tips\" below")
                 ],
                 statusChecks: checks2,
                 completed: !probesLoading && pepOK,
-                primaryAction: .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Let AI Configure Proxy"), scenario: .mediaSuite),
+                primaryAction: .copyAIProxyFix(label: L("不会配？查看代理配置建议", ja: "プロキシ設定のヒント", en: "Need Help? Review Proxy Tips"), scenario: .mediaSuite),
                 secondaryActions: [
                     .recheckNow(label: L("重新检测", ja: "再診断", en: "Re-check")),
                     .revealProxyRules(label: L("手动查看规则（进阶）", ja: "ルールを手動表示（上級）", en: "View Rules Manually (Adv.)"), scenarios: [.mediaSuite]),
@@ -3744,6 +3855,7 @@ enum CompanionPromptGenerator {
             ## 请你按下面 4 步帮我安全搞定（不用让我自己写代码）
             1. **先只读查找我电脑上正在运行的代理软件与真实配置文件**：
                - 找出我真实在用的**海外代理分组名称**（比如「节点选择」「美国节点」「PROXY」等，千万别硬写一个不存在的分组名导致报错）；
+               - **小火箭（Shadowrocket）特别提醒**：Mac 版小火箭是 iOS 沙盒 App，**请勿尝试在终端搜改其沙盒容器文件**（极易无效或被重载覆盖、白烧额度）；若识别到小火箭，请直接给我干净规则文本，引导我在小火箭界面内粘贴/导入模块，并提醒核对 `[General]` 里的 `bypass-system` / `skip-proxy` 是否拦截了 Apple 域名；
                - 检查是否已打开 **TUN / 增强模式**（如果是 Surge，提醒我只开增强模式、关闭「设为系统代理」）；
                - 检查有没有旧版 `wloc` 残留的对 Apple 域名的 HTTPS MITM 解密，有的话帮我关掉。
             2. **修改前必须先备份原配置文件**，并用一句话告诉我你打算改哪个文件、加什么规则，等我点头再写。
@@ -3766,6 +3878,7 @@ enum CompanionPromptGenerator {
             ## 次の 4 ステップで安全に進めてください
             1. **まず読み取り専用で実行中のプロキシと実設定ファイルを探索**：
                - 実際に存在する**海外プロキシグループ名**を確認してください（存在しないグループ名を書くと読み込みエラーになります）；
+               - **Shadowrocket 注意**：Mac 版 Shadowrocket は iOS サンドボックスアプリのため、**ターミナルからコンテナ内設定ファイルを探索・書き換えしないでください**（無効または上書きされトークンを浪費します）。Shadowrocket の場合はルール行のみ出力し、アプリ UI 内での貼り付けと `[General]` の `bypass-system` / `skip-proxy` 確認を案内してください；
                - **TUN / 拡張モード**がオンか確認してください（Surge の場合は拡張モードのみ有効、システムプロキシはオフ）；
                - 旧 `wloc` の Apple ドメイン HTTPS MITM 復号が残っていればオフにしてください。
             2. **変更前に必ず元ファイルをバックアップ**し、変更対象と内容を一言で説明して私の承認を得てから書き換えてください。
@@ -3788,6 +3901,7 @@ enum CompanionPromptGenerator {
             ## Please Complete Safely in 4 Steps
             1. **Find my active proxy client and real config file read-only**:
                - Identify my real **overseas proxy group name** (never hardcode a non-existent group name that breaks config loading);
+               - **Shadowrocket note**: Shadowrocket on Mac is an iOS sandboxed app—**do NOT search or edit its container files in Terminal** (edits fail or get overwritten and waste quota); if detected, output clean rule lines for manual paste/import inside Shadowrocket's UI and remind me to check `bypass-system` / `skip-proxy` under `[General]`;
                - Check that **TUN / Enhanced Mode** is enabled (for Surge, remind me to enable Enhanced Mode only and disable Set as System Proxy);
                - Check for and disable any legacy `wloc` Apple HTTPS MITM decryption.
             2. **Back up the original config file first**, explain in one sentence which file and rules you will edit, and wait for my confirmation before writing.
@@ -3876,7 +3990,20 @@ enum CompanionPromptGenerator {
         }()
 
         let report = diagnosticReport(snapshot: s, appVersion: appVersion)
+        let offerBridgeConfirm = (focusScenario == .appleIntelligence || focusScenario == .chatgptExtension)
+            && s.isAppleSilicon
+            && s.isOnQwenTrackOS
+            && s.isChinaAITrackBlockingChatGPT
+            && !s.qwenBridge.installed
+            && !s.hasRegionSpoofKext
         let sipNote = focusScenario.sipRequirementLabel
+            + (offerBridgeConfirm
+                ? L(
+                    "；【27.3+ 国行动手前先问清楚】若只需给 Siri 换任意大模型，请直接引导用户在软件首页点「Siri 使用任何模型」启用免 SIP 千问桥接，不要带用户进恢复模式或改 SIP",
+                    ja: "（27.3+ 中国本土版：Siri モデル切替だけが目的ならリカバリや SIP 変更は不要。ホームの「Siri で任意モデル」を案内してください）",
+                    en: " (macOS 27.3+ China: confirm first—if the user only wants Any AI for Siri, direct them to the Zero-SIP \"Any AI for Siri\" bridge tile instead of Recovery Mode / SIP changes)"
+                )
+                : "")
 
         return L(
             """
@@ -3898,7 +4025,7 @@ enum CompanionPromptGenerator {
             ## 3. 请这样帮我完成（零门槛交互模式）
             1. **能你直接代劳的，你来做（改前先征求我同意并备份）**：
                - 先跑只读命令核实真实现状（如 `curl -sS --max-time 6 https://gspe1-ssl.ls.apple.com/pep/gcc`、`scutil --proxy`、`ls -lO /private/var/db/com.apple.countryd/countryCodeCache.plist`）；
-               - 涉及代理规则：自己查我电脑上的 Clash Verge / FlClash / Mihomo Party / Surge / Shadowrocket 真实配置文件和真实的节点分组名，**先备份原文件**，经我同意后直接把需要走海外代理的域名（\(neededProxyDomains.joined(separator: "、"))\(needsProcs ? " 及 assistantd/Siri/SiriPreferenceExtension 等 AI 进程" : "")）置顶\(directRuleClause)，并确认已开启 TUN/增强模式（Surge 只开增强模式、关闭系统代理）、关闭旧版 `wloc` 残留的 Apple MITM；若 Clash 开 fake-ip 需加 `fake-ip-filter`，请用 `+.` 前缀；
+               - 涉及代理规则：自己查我电脑上的 Clash Verge / FlClash / Mihomo Party / Surge 真实配置文件和真实的节点分组名（**若识别到 Mac 版 Shadowrocket/小火箭，它属 iOS 沙盒 App，切勿在终端搜改沙盒容器文件以免白烧额度，改为输出干净规则让我在小火箭界面粘贴/导入并检查 `[General]` 的 `bypass-system` / `skip-proxy`**），**先备份原文件**，经我同意后直接把需要走海外代理的域名（\(neededProxyDomains.joined(separator: "、"))\(needsProcs ? " 及 assistantd/Siri/SiriPreferenceExtension 等 AI 进程" : "")）置顶\(directRuleClause)，并确认已开启 TUN/增强模式（Surge 只开增强模式、关闭系统代理）、关闭旧版 `wloc` 残留的 Apple MITM；若 Clash 开 fake-ip 需加 `fake-ip-filter`，请用 `+.` 前缀；
                - 涉及系统设置或 MacGPS：可以直接帮我 `open` 打开对应设置面板或预填好 MacGPS 坐标，然后用一句大白话告诉我点哪个按钮。
             2. **必须我本人点的（如输入管理员密码、登录外区 Apple ID、进恢复模式、重启 Mac）**：
                - 请用最简短的 1、2、3 步大白话告诉我点哪里，等我回复「好了」再继续下一步！
@@ -3927,7 +4054,7 @@ enum CompanionPromptGenerator {
             ## 3. 対応ルール（初心者向けガイドモード）
             1. **AI が代行できる作業（変更前に必ずバックアップ＋承認確認）**：
                - まず読み取り専用コマンドで実環境を確認（`curl -sS --max-time 6 https://gspe1-ssl.ls.apple.com/pep/gcc`、`scutil --proxy`、`ls -lO /private/var/db/com.apple.countryd/countryCodeCache.plist` など）；
-               - プロキシ設定：Clash Verge / FlClash / Mihomo Party / Surge / Shadowrocket の実設定とグループ名を調べ、**元ファイルをバックアップ後**、同意を得て海外経由ドメイン（\(neededProxyDomains.joined(separator: "、"))\(needsProcs ? " および assistantd/Siri/SiriPreferenceExtension 等の AI プロセス" : "")）を先頭に配置\(directRuleClause)。TUN／拡張モード有効化（Surge は拡張モードのみ、システムプロキシはオフ）と旧 `wloc` の Apple MITM 無効化を確認し、Clash fake-ip 利用時は `+.` プレフィックスで `fake-ip-filter` を追加；
+               - プロキシ設定：Clash Verge / FlClash / Mihomo Party / Surge の実設定とグループ名を調べ（**Mac 版 Shadowrocket は iOS サンドボックスアプリのためターミナルでコンテナ設定を書き換えず、UI 貼り付け用のルール行提示と `[General]` の `bypass-system`/`skip-proxy` 確認を案内してください**）、**元ファイルをバックアップ後**、同意を得て海外経由ドメイン（\(neededProxyDomains.joined(separator: "、"))\(needsProcs ? " および assistantd/Siri/SiriPreferenceExtension 等の AI プロセス" : "")）を先頭に配置\(directRuleClause)。TUN／拡張モード有効化（Surge は拡張モードのみ、システムプロキシはオフ）と旧 `wloc` の Apple MITM 無効化を確認し、Clash fake-ip 利用時は `+.` プレフィックスで `fake-ip-filter` を追加；
                - システム設定や MacGPS：`open` で該当画面を開き、どのボタンを押せばいいか一言で案内してください。
             2. **手動操作が必要な場面（管理者パスワード入力・海外 Apple Account ログイン・リカバリモード・再起動など）**：
                - 1・2・3 の短い日本語手順で案内し、私が「できた」と返信してから次へ進んでください！
@@ -3956,7 +4083,7 @@ enum CompanionPromptGenerator {
             ## 3. How to Help (Beginner-Friendly Mode)
             1. **Handle what you can directly (back up & confirm before editing)**:
                - Run read-only checks first (`curl -sS --max-time 6 https://gspe1-ssl.ls.apple.com/pep/gcc`, `scutil --proxy`, `ls -lO /private/var/db/com.apple.countryd/countryCodeCache.plist`);
-               - For proxy rules: locate the real config and overseas group name in Clash Verge / FlClash / Mihomo Party / Surge / Shadowrocket, **back up first**, and after my approval prioritize the overseas domains (\(neededProxyDomains.joined(separator: ", "))\(needsProcs ? " and AI daemons like assistantd/Siri/SiriPreferenceExtension" : ""))\(directRuleClause). Ensure TUN / Enhanced Mode is on (in Surge, Enhanced Mode only, System Proxy off), legacy `wloc` Apple MITM is off, and Clash fake-ip uses `+.` prefixes in `fake-ip-filter`;
+               - For proxy rules: locate the real config and overseas group name in Clash Verge / FlClash / Mihomo Party / Surge (**if Mac Shadowrocket is detected, it is an iOS sandboxed app—do NOT search/edit its container files in Terminal; output clean rule lines for manual import in Shadowrocket UI and check `[General]` `bypass-system` / `skip-proxy`**), **back up first**, and after my approval prioritize the overseas domains (\(neededProxyDomains.joined(separator: ", "))\(needsProcs ? " and AI daemons like assistantd/Siri/SiriPreferenceExtension" : ""))\(directRuleClause). Ensure TUN / Enhanced Mode is on (in Surge, Enhanced Mode only, System Proxy off), legacy `wloc` Apple MITM is off, and Clash fake-ip uses `+.` prefixes in `fake-ip-filter`;
                - For System Settings or MacGPS: use `open` to launch the right pane or prefill coordinates, then tell me in one simple sentence what to click.
             2. **Steps I must do myself (admin password, Apple Account sign-in, Recovery Mode, reboot)**:
                - Give me short 1-2-3 plain-English steps and wait until I say "done" before moving on!

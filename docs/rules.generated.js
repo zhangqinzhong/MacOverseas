@@ -1,5 +1,5 @@
 // Auto-generated from rules.json by Tools/sync-rules.py. Do not edit manually.
-const MAC_OVERSEAS_RULES_SHA256 = "f715dcd3b43d2a9b1a88bfe5cea1ca2fe86455178f219c276cec522ec5d654f1";
+const MAC_OVERSEAS_RULES_SHA256 = "7d873b66560b71f386f9de6daea9313bedf8f36943f8dc68fe0380fc249fb527";
 const MAC_OVERSEAS_RULES = {
   "schemaVersion": 2,
   "sections": [
@@ -29,7 +29,8 @@ const MAC_OVERSEAS_RULES = {
         "apple_news",
         "intl_maps",
         "apple_intelligence",
-        "spotlight_weather"
+        "spotlight_weather",
+        "private_relay"
       ],
       "rules": [
         {
@@ -186,6 +187,10 @@ const MAC_OVERSEAS_RULES = {
         {
           "type": "DOMAIN-SUFFIX",
           "value": "chatgpt.com"
+        },
+        {
+          "type": "DOMAIN-SUFFIX",
+          "value": "oaistatic.com"
         },
         {
           "type": "DOMAIN-SUFFIX",

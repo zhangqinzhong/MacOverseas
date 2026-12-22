@@ -1,6 +1,21 @@
 import AppKit
 import QuartzCore
 
+/// Draws an SF Symbol tinted cleanly with `color` while preserving transparent inner cutouts on `.fill` multi-layer symbols
+/// (unlike `.init(paletteColors: [color])`, which paints both primary and secondary layers identically into a solid blob).
+private func drawTintedMonochromeSymbol(_ symbol: NSImage, in rect: NSRect, color: NSColor, flipped: Bool) {
+    let mono = symbol.withSymbolConfiguration(.preferringMonochrome()) ?? symbol
+    let size = rect.size
+    guard size.width > 0, size.height > 0 else { return }
+    let tinted = NSImage(size: size, flipped: flipped) { bounds in
+        mono.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: flipped, hints: nil)
+        color.setFill()
+        bounds.fill(using: .sourceAtop)
+        return true
+    }
+    tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: flipped, hints: nil)
+}
+
 extension ScenarioID {
     var launchIcon: NSImage {
         let path: String
@@ -21,12 +36,13 @@ extension ScenarioID {
         if FileManager.default.fileExists(atPath: path) {
             return NSWorkspace.shared.icon(forFile: path)
         }
-        let glyph = NSImage(systemSymbolName: sfSymbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(paletteColors: [.white]))
+        let glyph = NSImage(systemSymbolName: sfSymbol, accessibilityDescription: nil)
         return NSImage(size: NSSize(width: 68, height: 68), flipped: false) { _ in
             tint.setFill()
             NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 56, height: 56), xRadius: 13, yRadius: 13).fill()
-            glyph?.draw(in: NSRect(x: 18, y: 18, width: 32, height: 32))
+            if let glyph {
+                drawTintedMonochromeSymbol(glyph, in: NSRect(x: 18, y: 18, width: 32, height: 32), color: .white, flipped: false)
+            }
             return true
         }
     }
@@ -38,12 +54,13 @@ extension LaunchpadTileID {
         if let url = Bundle.main.url(forResource: "icon-multi-ai-bridge", withExtension: "png"), let bundled = NSImage(contentsOf: url) {
             return bundled
         }
-        let glyph = NSImage(systemSymbolName: "bolt.shield.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(paletteColors: [.white]))
+        let glyph = NSImage(systemSymbolName: "bolt.shield.fill", accessibilityDescription: nil)
         return NSImage(size: NSSize(width: 68, height: 68), flipped: false) { _ in
             NSColor.systemIndigo.setFill()
             NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 56, height: 56), xRadius: 13, yRadius: 13).fill()
-            glyph?.draw(in: NSRect(x: 18, y: 18, width: 32, height: 32))
+            if let glyph {
+                drawTintedMonochromeSymbol(glyph, in: NSRect(x: 18, y: 18, width: 32, height: 32), color: .white, flipped: false)
+            }
             return true
         }
     }
@@ -278,10 +295,12 @@ final class LaunchActionButton: NSButton {
                 in: NSRect(origin: NSPoint(x: x.rounded(), y: y.rounded()), size: imageSize),
                 from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
             )
-        } else {
-            image?.withSymbolConfiguration(.init(paletteColors: [glyphInk]))?.draw(
+        } else if let symbolImage = image {
+            drawTintedMonochromeSymbol(
+                symbolImage,
                 in: NSRect(origin: NSPoint(x: x.rounded(), y: y.rounded()), size: imageSize),
-                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+                color: glyphInk,
+                flipped: true
             )
         }
         let tx = tall ? max(horizontalPad, bounds.midX - textSize.width / 2) : left + imageSize.width + gap
@@ -291,6 +310,62 @@ final class LaunchActionButton: NSButton {
             withAttributes: style
         )
         NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+final class FeedbackCardView: NSView {
+    enum Tone {
+        case accent
+        case neutral
+        case subtle
+    }
+
+    private let tone: Tone
+    override var isFlipped: Bool { true }
+
+    init(cornerRadius: CGFloat = 14, tone: Tone = .neutral) {
+        self.tone = tone
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        updateLayer()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+        updateLayer()
+    }
+
+    override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        switch tone {
+        case .accent:
+            layer?.backgroundColor = (dark
+                ? NSColor.controlAccentColor.withAlphaComponent(0.11)
+                : NSColor.white.withAlphaComponent(0.76)).cgColor
+            layer?.borderWidth = 1.15
+            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(dark ? 0.50 : 0.34).cgColor
+        case .neutral:
+            layer?.backgroundColor = (dark
+                ? NSColor.white.withAlphaComponent(0.055)
+                : NSColor.white.withAlphaComponent(0.64)).cgColor
+            layer?.borderWidth = 0.75
+            layer?.borderColor = (dark
+                ? NSColor.white.withAlphaComponent(0.11)
+                : NSColor.black.withAlphaComponent(0.075)).cgColor
+        case .subtle:
+            layer?.backgroundColor = (dark
+                ? NSColor.white.withAlphaComponent(0.04)
+                : NSColor.white.withAlphaComponent(0.56)).cgColor
+            layer?.borderWidth = 0.75
+            layer?.borderColor = (dark
+                ? NSColor.white.withAlphaComponent(0.09)
+                : NSColor.black.withAlphaComponent(0.065)).cgColor
+        }
     }
 }
 
@@ -387,10 +462,10 @@ final class LaunchTileButton: NSButton {
         case .needsNetwork: (symbol, color) = ("network", .systemBlue)
         case .unknownEligibility, .needsAppleIntelligence: (symbol, color) = ("questionmark.circle", .systemOrange)
         case .available, .bridgeRunning: (symbol, color) = ("checkmark", .systemGreen)
-        case .remaining, .confirm, .bridgeStopped, .bridgeNeedsUpgrade, .bridgeNeedsQwen: (symbol, color) = ("circle.fill", .systemOrange)
+        case .remaining, .overseasRemaining, .confirm, .bridgeStopped, .bridgeNeedsUpgrade, .bridgeNeedsQwen: (symbol, color) = ("circle.fill", .systemOrange)
         case .checking: (symbol, color) = ("ellipsis", .secondaryLabelColor)
         case .unsupported, .bridgeOSOnly: (symbol, color) = ("minus.circle", .secondaryLabelColor)
-        case .bridgeNotNeeded: (symbol, color) = ("checkmark", .secondaryLabelColor)
+        case .bridgeNotNeeded, .bridgeCovered: (symbol, color) = ("checkmark", .secondaryLabelColor)
         case .recovery: (symbol, color) = ("arrow.counterclockwise", .controlAccentColor)
         case .bridgeReady: (symbol, color) = ("bolt.fill", .controlAccentColor)
         }
@@ -605,10 +680,7 @@ func makeChoiceTile(
     let button = LaunchActionButton(title, symbol: symbol, symbolTint: symbolTint, primary: primary, action: action)
     button.font = .systemFont(ofSize: 13.5, weight: .semibold)
     button.imagePosition = .imageAbove
-    var cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
-    if !primary, let symbolTint {
-        cfg = cfg.applying(.init(paletteColors: [symbolTint]))
-    }
+    let cfg = NSImage.SymbolConfiguration(pointSize: 28, weight: .medium)
     button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
         .withSymbolConfiguration(cfg)
     return button

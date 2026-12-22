@@ -17,7 +17,7 @@ struct RuleSectionSpec: Equatable {
 }
 
 enum SharedRuleCatalog {
-    static let sha256 = "f715dcd3b43d2a9b1a88bfe5cea1ca2fe86455178f219c276cec522ec5d654f1"
+    static let sha256 = "7d873b66560b71f386f9de6daea9313bedf8f36943f8dc68fe0380fc249fb527"
     static let sections: [RuleSectionSpec] = [
         RuleSectionSpec(
             id: "apple_cdn_direct",
@@ -34,7 +34,7 @@ enum SharedRuleCatalog {
             title: "Apple 地图 / 定位 / 地理配置（去高德标 & 防黑格）",
             titleJa: "Apple マップ／位置・地域設定（高徳切替・黒タイル防止）",
             titleEn: "Apple Maps / Location / Geo Config (remove AutoNavi & prevent black tiles)",
-            scenarios: [ScenarioID(rawValue: "apple_news")!, ScenarioID(rawValue: "intl_maps")!, ScenarioID(rawValue: "apple_intelligence")!, ScenarioID(rawValue: "spotlight_weather")!],
+            scenarios: [ScenarioID(rawValue: "apple_news")!, ScenarioID(rawValue: "intl_maps")!, ScenarioID(rawValue: "apple_intelligence")!, ScenarioID(rawValue: "spotlight_weather")!, ScenarioID(rawValue: "private_relay")!],
             rules: [
                 RuleEntrySpec(type: "DOMAIN-SUFFIX", value: "ls.apple.com", policy: nil),
             ]
@@ -99,6 +99,7 @@ enum SharedRuleCatalog {
             rules: [
                 RuleEntrySpec(type: "DOMAIN-SUFFIX", value: "openai.com", policy: nil),
                 RuleEntrySpec(type: "DOMAIN-SUFFIX", value: "chatgpt.com", policy: nil),
+                RuleEntrySpec(type: "DOMAIN-SUFFIX", value: "oaistatic.com", policy: nil),
                 RuleEntrySpec(type: "DOMAIN-SUFFIX", value: "oaiusercontent.com", policy: nil),
             ]
         ),

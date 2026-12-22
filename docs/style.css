@@ -199,6 +199,9 @@ body {
 .btn.secondary:hover { border-color: var(--accent); color: var(--accent); }
 .btn.ghost { background: transparent; color: var(--accent); }
 .btn.ghost:hover { background: var(--accent-soft); }
+.btn:disabled, .btn:disabled:hover { opacity: 0.48; cursor: not-allowed; }
+.code-head .btn { flex-shrink: 0; }
+.code-head .muted { overflow-wrap: anywhere; }
 
 .section { margin-top: 40px; }
 .section-head h2 { margin: 0 0 6px; font-size: 23px; letter-spacing: -0.015em; }

@@ -100,10 +100,10 @@ function loadPersistedState() {
     const g = params.get("g");
     if (g) state.proxyGroup = MacOverseasEngine.sanitizeProxyGroup(g);
     const s = params.get("s");
-    if (s) {
+    if (s !== null) {
       const validIds = new Set(SCENARIOS.map((x) => x.id));
       const picked = s.split(",").filter((x) => validIds.has(x));
-      if (picked.length) state.selected = new Set(picked);
+      state.selected = new Set(picked);
     }
   }
 }
@@ -172,7 +172,7 @@ function renderScenarioCards() {
   const wrap = document.getElementById("scenario-cards");
   wrap.innerHTML = SCENARIOS.map((s) => {
     const sel = state.selected.has(s.id) ? "selected" : "";
-    return `<button type="button" class="sc-card ${sel}" data-sc="${s.id}">
+    return `<button type="button" class="sc-card ${sel}" data-sc="${s.id}" aria-pressed="${state.selected.has(s.id)}">
       <strong>${state.selected.has(s.id) ? "✓ " : ""}${s.title}</strong>
       <span>${s.short}</span>
     </button>`;
@@ -181,7 +181,7 @@ function renderScenarioCards() {
   wrap.querySelectorAll(".sc-card").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.sc;
-      if (state.selected.has(id) && state.selected.size > 1) {
+      if (state.selected.has(id)) {
         state.selected.delete(id);
       } else {
         state.selected.add(id);
@@ -193,6 +193,18 @@ function renderScenarioCards() {
 
 function buildSteps() {
   const s = state.selected;
+  if (!s.size) return { steps: [], needsSIP: false };
+  if (s.size === 1 && s.has("dev_and_safety")) {
+    return {
+      needsSIP: false,
+      steps: [{
+        id: "web.restore",
+        title: "在 Mac外区伴侣 中打开「安全回退」",
+        doneSummary: "已检查回退选项",
+        desc: "按需选择还原项目，保留现有代理配置。",
+      }],
+    };
+  }
   const wantsAI = s.has("apple_intelligence") || s.has("chatgpt_extension");
   const isCH = state.region === "ch" || state.region === "unknown";
   const isSpoofed = state.region === "spoofed";
@@ -286,6 +298,10 @@ function buildSteps() {
 }
 
 function buildAIPrompt() {
+  if (!state.selected.size) return "";
+  if (state.selected.size === 1 && state.selected.has("dev_and_safety")) {
+    return "请帮我只读检查 Mac外区伴侣的安全回退选项，保留现有代理配置和原始备份。";
+  }
   const chosen = SCENARIOS.filter((x) => state.selected.has(x.id)).map((x) => x.title).join("、");
   const regionMap = { ch: "国行 Mac（CH/A）", spoofed: "国行已伪装（RegionSpoof.kext）", overseas: "原生海外版 Mac", unknown: "未确认区码" };
   const proxyLabel = {
@@ -341,11 +357,12 @@ function renderAll() {
   const { steps, needsSIP } = buildSteps();
   const sipBadge = document.getElementById("roadmap-sip-badge");
   sipBadge.textContent = needsSIP ? "国行 AI 需调整 SIP" : "全程无需关闭 SIP";
-  sipBadge.className = `badge ${needsSIP ? "orange" : "green"}`;
+  sipBadge.className = steps.length ? `badge ${needsSIP ? "orange" : "green"}` : "hidden";
 
   const remaining = steps.filter((st) => !(st.autoDone || state.doneSteps.has(st.id))).length;
-  document.getElementById("roadmap-summary").textContent =
-    remaining === 0 ? `全部 ${steps.length} 步已完成` : `还差 ${remaining} / ${steps.length} 步 · 已完成项自动收起`;
+  document.getElementById("roadmap-summary").textContent = !steps.length
+    ? "请选择目标场景"
+    : remaining === 0 ? `全部 ${steps.length} 步已完成` : `还差 ${remaining} / ${steps.length} 步 · 已完成项自动收起`;
 
   const ol = document.getElementById("roadmap-steps");
   ol.innerHTML = steps.map((st, idx) => {
@@ -396,11 +413,22 @@ function renderAll() {
   };
   const activeScenarios = [...state.selected];
   const group = MacOverseasEngine.sanitizeProxyGroup(state.proxyGroup);
-  document.getElementById("rules-subtitle").textContent = `适配：${proxyNames[state.proxy]} · 分组名：${group}`;
+  const rules = MacOverseasEngine.generateProxyRules(state.proxy, activeScenarios, group);
+  const prompt = buildAIPrompt();
+  const features = SCENARIOS.filter((s) => state.selected.has(s.id) && s.id !== "dev_and_safety");
+  document.getElementById("rules-subtitle").textContent = rules
+    ? `${features.map((s) => s.title).join("、")} · ${proxyNames[state.proxy]} · ${group}`
+    : (activeScenarios.length ? "当前场景无需代理规则" : "请先选择要查看规则的功能");
   const howtoEl = document.getElementById("rules-howto");
-  if (howtoEl) howtoEl.innerHTML = proxyHowTo[state.proxy];
-  document.getElementById("rules-output").textContent = MacOverseasEngine.generateProxyRules(state.proxy, activeScenarios, group);
-  document.getElementById("ai-prompt-output").textContent = buildAIPrompt();
+  howtoEl.hidden = !rules;
+  howtoEl.innerHTML = rules ? proxyHowTo[state.proxy] : "";
+  document.getElementById("rules-output").textContent = rules;
+  document.getElementById("copy-rules-btn").disabled = !rules;
+  document.getElementById("ai-prompt-output").textContent = prompt;
+  document.getElementById("copy-ai-prompt-btn").disabled = !prompt;
+  document.getElementById("do-it-all-ai-btn").disabled = !prompt;
+  document.getElementById("ai-prompt-hint").hidden = !prompt;
+  document.querySelectorAll("#rules pre").forEach((block) => { block.hidden = !block.textContent; });
 
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.onclick = () => copyText(btn.dataset.copy, "已复制命令到剪贴板");
@@ -487,17 +515,19 @@ document.querySelectorAll(".preset-btn").forEach((btn) => {
 
 document.getElementById("copy-rules-btn").addEventListener("click", () => {
   const text = document.getElementById("rules-output").textContent;
-  copyText(text, "已复制可直接粘贴的专属代理规则");
+  if (text) copyText(text, "已复制所选功能的代理规则");
 });
 
 document.getElementById("copy-ai-prompt-btn").addEventListener("click", () => {
-  copyText(buildAIPrompt(), "已复制「一键交给 AI 搞定」提示词，直接发给电脑上的 AI 即可");
+  const text = buildAIPrompt();
+  if (text) copyText(text, "已复制「一键交给 AI 搞定」提示词，直接发给电脑上的 AI 即可");
 });
 
 const doItAllBtn = document.getElementById("do-it-all-ai-btn");
 if (doItAllBtn) {
   doItAllBtn.addEventListener("click", () => {
-    copyText(buildAIPrompt(), "已复制「一键交给 AI 搞定」全流程指令，粘贴给 ChatGPT / Claude / Cursor 即可");
+    const text = buildAIPrompt();
+    if (text) copyText(text, "已复制「一键交给 AI 搞定」全流程指令，粘贴给 ChatGPT / Claude / Cursor 即可");
   });
 }
 

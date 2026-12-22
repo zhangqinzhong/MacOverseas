@@ -1,4 +1,4 @@
-# MacOverseas Clean 1.3.0
+# MacOverseas Clean 1.3.4
 
 [简体中文](README.md) · [日本語](README.ja.md) · [Changes](CHANGELOG.md)
 
@@ -11,6 +11,12 @@ Startup and **Local check** read local settings only. In **Network**, press **St
 The Apple check uses HTTPS GET on `gspe1-ssl.ls.apple.com/pep/gcc` and HEAD on `gs-loc.apple.com`, `gspe19-ssl.ls.apple.com`, `gspe21-ssl.ls.apple.com`, `guzzoni.apple.com`, `apple-relay.cloudflare.com`, `apple-relay.fastly-edge.com`, `mask-api.icloud.com` and `updates.cdn-apple.com`. The optional check uses GET on `chatgpt.com/cdn-cgi/trace` and reads the country code only. These checks use system proxy settings and ephemeral sessions. They do not follow redirects. Fake-IP detection uses system DNS for three of the same hosts. Services see your exit IP. DNS resolvers see queried names.
 
 Review troubleshooting text before copying it. It may include device, OS, region, proxy and model information. The app does not automatically open an AI client, paste or send reports, or write report caches.
+
+### IP reputation
+
+Choose **Network → IP reputation → Check once**. Each click sends a single GET to `https://my.ippure.com/v1/info`. IPPure sees the exit IP for that request. Only the risk score, country code and connection type appear in the window. Closing it discards the result. Local and Apple checks never call IPPure. There is no automatic fallback or report entry.
+
+Lower scores indicate lower estimated risk according to IPPure. Other services may use different proxy routes or rating methods.
 
 ## Optional Siri model bridge
 
@@ -35,4 +41,4 @@ SKIP_DMG_LAYOUT=1 bash Tools/package.sh
 
 The app and both helpers are Universal 2. RegionSpoof is compiled from local arm64e sources. These builds are ad-hoc signed and have no Apple notarization.
 
-Based on [MacOverseas](https://github.com/yushu-ing/MacOverseas/tree/e4f7929b4350c697fddecde4e4b6baa0778f8f69). [GPL-3.0](LICENSE) · [Legacy MIT notice](LICENSE-MIT.txt) · [QwenBridge attribution](Helper/NOTICE-QwenBridge.txt) · [RegionSpoof Apache-2.0 license](Vendor/enableMacosAI/LICENSE) · [Modifications](Vendor/enableMacosAI/NOTICE.txt)
+Based on [MacOverseas](https://github.com/yushu-ing/MacOverseas/tree/c08550857c9dd12216ca6c79bddf7ff95fe914d0). [GPL-3.0](LICENSE) · [Legacy MIT notice](LICENSE-MIT.txt) · [QwenBridge attribution](Helper/NOTICE-QwenBridge.txt) · [RegionSpoof Apache-2.0 license](Vendor/enableMacosAI/LICENSE) · [Modifications](Vendor/enableMacosAI/NOTICE.txt)

@@ -16,7 +16,7 @@
       "title": "Apple 地图 / 定位 / 地理配置（去高德标 & 防黑格）",
       "titleJa": "Apple マップ／位置・地域設定（高徳切替・黒タイル防止）",
       "titleEn": "Apple Maps / Location / Geo Config (remove AutoNavi & prevent black tiles)",
-      "scenarios": ["apple_news", "intl_maps", "apple_intelligence", "spotlight_weather"],
+      "scenarios": ["apple_news", "intl_maps", "apple_intelligence", "spotlight_weather", "private_relay"],
       "rules": [
         { "type": "DOMAIN-SUFFIX", "value": "ls.apple.com" }
       ]
@@ -81,6 +81,7 @@
       "rules": [
         { "type": "DOMAIN-SUFFIX", "value": "openai.com" },
         { "type": "DOMAIN-SUFFIX", "value": "chatgpt.com" },
+        { "type": "DOMAIN-SUFFIX", "value": "oaistatic.com" },
         { "type": "DOMAIN-SUFFIX", "value": "oaiusercontent.com" }
       ]
     },

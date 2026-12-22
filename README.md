@@ -1,4 +1,4 @@
-# Mac外区伴侣 · 纯净版 1.3.0
+# Mac外区伴侣 · 纯净版 1.3.4
 
 [English](README.en.md) · [日本語](README.ja.md) · [场景指南](docs/index.html) · [更新记录](CHANGELOG.md)
 
@@ -27,7 +27,13 @@ Apple News 要求网络出口和系统地区在服务支持范围内。代理规
 | 私密代理、模型下载 | HEAD | `mask-api.icloud.com`、`updates.cdn-apple.com` |
 | 可选的 ChatGPT 出口地区 | GET | `chatgpt.com/cdn-cgi/trace`，仅解析地区码 |
 
-检测使用系统代理设置和临时会话，不跟随 HTTP 重定向，不保存 Cookie 或凭据，不上传报告。Fake-IP 判断会调用系统 DNS 解析表内的 Siri、Cloudflare 中继和模型下载域名。网络服务可看到出口 IP，DNS 服务可看到查询的域名。应用不查询 IP 评分，也不额外发起绕过系统代理的直连对照请求。macOS 系统服务和用户另行打开的软件各自管理网络访问。
+检测使用系统代理设置和临时会话，不跟随 HTTP 重定向，不保存 Cookie 或凭据，不上传报告。Fake-IP 判断会调用系统 DNS 解析表内的 Siri、Cloudflare 中继和模型下载域名。网络服务可看到出口 IP，DNS 服务可看到查询的域名。常规检测不查询 IP 评分，也不额外发起绕过系统代理的直连对照请求。macOS 系统服务和用户另行打开的软件各自管理网络访问。
+
+### IP 纯净度
+
+在「网络检测」中点「IP 纯净度」，再点「查询一次」。每次只向 [IPPure](https://ippure.com/MyIP-Info-API) 的 `https://my.ippure.com/v1/info` 发送一次 GET。服务商会看到这次请求的出口 IP。界面仅显示风险分、地区码和住宅网络分类，关闭后清除结果。不会写入报告、自动重试或改用其他评分服务。
+
+分数越低，IPPure 评估的风险越小。分流规则可能让不同网站使用不同的出口，因此评分不能代表 Claude、ChatGPT 或 Apple 的实际判定。
 
 ## Siri 使用任何模型
 
@@ -55,8 +61,8 @@ bash build.sh
 SKIP_DMG_LAYOUT=1 bash Tools/package.sh
 ```
 
-应用、定位助手和模型桥接助手均为 Universal 2，RegionSpoof 仅为 arm64e。构建从随仓库提供的源码编译驱动，校验随包助手和驱动文件的 SHA-256，无需下载预编译驱动，不执行安装或加载。产物在 `dist/` 下，采用本机临时签名（Ad-hoc），未经 Apple 公证。可在安装包目录用 `shasum -a 256 -c MacOverseas-Clean-1.3.0-SHA256.txt` 核对文件。
+应用、定位助手和模型桥接助手均为 Universal 2，RegionSpoof 仅为 arm64e。构建从随仓库提供的源码编译驱动，校验随包助手和驱动文件的 SHA-256，无需下载预编译驱动，不执行安装或加载。产物在 `dist/` 下，采用本机临时签名（Ad-hoc），未经 Apple 公证。可在安装包目录用 `shasum -a 256 -c MacOverseas-Clean-1.3.4-SHA256.txt` 核对文件。
 
 ## 来源与许可
 
-本版基于 [MacOverseas 1.3.0 及后续规则修复](https://github.com/yushu-ing/MacOverseas/tree/e4f7929b4350c697fddecde4e4b6baa0778f8f69)，按 [GPL-3.0](LICENSE) 分发。保留 [旧版 MIT 声明](LICENSE-MIT.txt) 和 [桥接组件致谢](Helper/NOTICE-QwenBridge.txt)。与 [MacGPS](https://github.com/chuupiAye/macgps) 兼容。内核扩展源码与 [SkyBlue997/enableMacosAI 的固定版本](https://github.com/SkyBlue997/enableMacosAI/tree/b4c0807803e3b4b5358e4d8ec8b82273a3213998/src) 一致，组件遵循 [Apache-2.0](Vendor/enableMacosAI/LICENSE)。安装脚本沿用 MacOverseas 的适配，详见 [NOTICE](Vendor/enableMacosAI/NOTICE.txt)。
+本版基于 [MacOverseas 1.3.4](https://github.com/yushu-ing/MacOverseas/tree/c08550857c9dd12216ca6c79bddf7ff95fe914d0)，按 [GPL-3.0](LICENSE) 分发。保留 [旧版 MIT 声明](LICENSE-MIT.txt) 和 [桥接组件致谢](Helper/NOTICE-QwenBridge.txt)。与 [MacGPS](https://github.com/chuupiAye/macgps) 兼容。内核扩展源码与 [SkyBlue997/enableMacosAI 的固定版本](https://github.com/SkyBlue997/enableMacosAI/tree/b4c0807803e3b4b5358e4d8ec8b82273a3213998/src) 一致，组件遵循 [Apache-2.0](Vendor/enableMacosAI/LICENSE)。安装脚本沿用 MacOverseas 的适配，详见 [NOTICE](Vendor/enableMacosAI/NOTICE.txt)。

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mac外区伴侣 · 纯净版 1.3.0 使用指南</title>
+  <title>Mac外区伴侣 · 纯净版 1.3.4 使用指南</title>
   <meta name="description" content="专为中国大陆 Mac 用户打造的外区生态解锁伴侣与交互式路线图：覆盖 Siri AI / Apple 智能、ChatGPT 扩展、Apple News、国际版苹果地图 3D、Spotlight、iCloud+ Private Relay、TV+/Books/Podcasts/Music 与安全回退。" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
@@ -18,7 +18,7 @@
       <div class="brand">
         <img class="brand-icon" src="./favicon.svg" width="22" height="22" alt="" />
         <strong>Mac外区伴侣</strong>
-        <span class="pill-ver">纯净版 1.3.0</span>
+        <span class="pill-ver">纯净版 1.3.4</span>
       </div>
       <nav class="nav-links" aria-label="主导航">
         <a href="#wizard">定制路线</a>
@@ -127,10 +127,10 @@
         <div class="glass-card panel">
           <div class="code-head">
             <div>
-              <h3>不会改代理？一键复制让 AI 帮你自动配好</h3>
-              <p class="muted">发给电脑上的 ChatGPT / Claude / Cursor / Codex，AI 会自动找你的真实配置、备份并帮你改好，完全不用自己看代码。</p>
+              <h3>代理配置建议</h3>
+              <p class="muted" id="ai-prompt-hint">复制后可交给本机 AI 助手核对规则。修改前请确认差异并保存备份。</p>
             </div>
-            <button type="button" class="btn primary small" id="copy-ai-prompt-btn">复制给 AI 帮我改</button>
+            <button type="button" class="btn primary small" id="copy-ai-prompt-btn">复制配置建议</button>
           </div>
           <pre class="code-block"><code id="ai-prompt-output"></code></pre>
         </div>

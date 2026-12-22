@@ -494,17 +494,27 @@ enum RegionSpoofParser {
             )
         }
 
-        if log.contains("本地启动策略未允许第三方 kext")
-            || log.contains("当前 SIP 配置仍强制 kext 签名")
+        let isBootPolicyBlocked = log.contains("本地启动策略未允许第三方 kext")
             || log.contains("第三方 kext 未允许")
             || log.contains("auxiliary extensions not allowed")
-        {
+        let isSIPBlocked = log.contains("当前 SIP 配置仍强制 kext 签名")
+        if isBootPolicyBlocked || isSIPBlocked {
+            let summary: String
+            if isBootPolicyBlocked {
+                summary = L(
+                    "启动策略仍禁止第三方内核扩展（3rd Party Kexts: Disabled）。仅执行 csrutil 不够：请进恢复模式先在「启动安全性实用工具」选「降低安全性」并勾选允许第三方内核扩展，再在同一恢复模式终端执行 csrutil enable --without kext（顺序不能反）后重启。",
+                    ja: "起動セキュリティでサードパーティ製拡張が未許可です（3rd Party Kexts: Disabled）。csrutil だけでは不十分です：リカバリの「起動セキュリティユーティリティ」で低セキュリティ＋拡張許可を選んでから、同じリカバリのターミナルで csrutil enable --without kext を実行し再起動してください。",
+                    en: "Boot policy still blocks third-party kexts (3rd Party Kexts: Disabled). Running csrutil alone isn't enough: in Recovery Mode, enable Reduced Security + third-party kernel extensions in Startup Security Utility first, then run csrutil enable --without kext in the same session and restart."
+                )
+            } else {
+                summary = L(
+                    "当前 SIP 仍强制校验 kext 签名（修改启动安全性会重置 SIP）。请进恢复模式确认已勾选允许第三方内核扩展，再在终端执行 csrutil enable --without kext 并重启后安装。",
+                    ja: "現在の SIP は kext 署名チェックが有効のままです（起動セキュリティ変更で SIP がリセットされます）。リカバリで拡張許可を確認後、ターミナルで csrutil enable --without kext を実行して再起動してください。",
+                    en: "SIP still enforces kext signing (changing Startup Security resets SIP). In Recovery Mode, confirm third-party kernel extensions are allowed, then run csrutil enable --without kext in Terminal and restart."
+                )
+            }
             return .needsRecoveryMode(
-                summary: L(
-                    "系统尚未在恢复模式放行第三方内核扩展，请先按 3 步恢复模式引导设置后再点安装。",
-                    ja: "リカバリモードでサードパーティ製カーネル機能拡張がまだ許可されていません。3 ステップガイドの手順を先に実行してください。",
-                    en: "Third-party kernel extensions aren't allowed in Recovery Mode yet. Complete the 3-step Recovery Guide first, then install."
-                ),
+                summary: summary,
                 log: log
             )
         }
@@ -725,7 +735,20 @@ enum BuiltInAppleCDNSpeedupRunner {
 
     TMP_HOSTS=$(/usr/bin/mktemp /etc/hosts.macoverseas.XXXXXXXX)
     trap '/bin/rm -f "$TMP_HOSTS" 2>/dev/null || true' EXIT
-    /usr/bin/grep -v -E '# (macoverseas|temp)-apple-cdn-speedup' /etc/hosts > "$TMP_HOSTS" || true
+    grep_rc=0
+    /usr/bin/grep -v -E '# (macoverseas|temp)-apple-cdn-speedup' /etc/hosts > "$TMP_HOSTS" || grep_rc=$?
+    if [ "$grep_rc" -gt 1 ]; then
+      echo "读取或过滤 /etc/hosts 失败（exit $grep_rc），已中止以避免损坏 hosts。" >&2
+      exit "$grep_rc"
+    fi
+    if [ ! -s "$TMP_HOSTS" ] && [ -s /etc/hosts ]; then
+      # If every single line was a speedup marker that's still valid only when MATCHED equals total lines
+      total_lines=$(/usr/bin/wc -l < /etc/hosts | /usr/bin/tr -d ' ')
+      if [ "$MATCHED" -lt "$total_lines" ]; then
+        echo "过滤后临时 hosts 意外为空，已中止以避免清空 /etc/hosts。" >&2
+        exit 1
+      fi
+    fi
     /bin/chmod 644 "$TMP_HOSTS"
     /usr/sbin/chown 0:0 "$TMP_HOSTS"
     /bin/mv -f "$TMP_HOSTS" /etc/hosts
@@ -876,15 +899,21 @@ enum BuiltInQwenBridgeRunner {
     static func uninstall() -> BuiltInQwenBridgeOutcome {
         do {
             // Remove Admin Trust Settings in our interactive Aqua session BEFORE headless root cleanup.
-            if let trustErr = removeLocalCATrustInAquaIfNeeded() {
-                return trustErr
+            let trustRemoval = removeLocalCATrustInAquaIfNeeded()
+            if case .cancelled = trustRemoval {
+                return .cancelled
             }
             let promptText = L(
                 "Mac外区伴侣需要管理员权限以停用千问桥接、撤销系统钥匙串中的本地限定 CA 并清理 /etc/hosts。",
                 ja: "MacOverseas は Qwen ブリッジの停止、ローカル限定 CA の削除、/etc/hosts の復元のために管理者権限を必要とします。",
                 en: "MacOverseas needs administrator privileges to stop Qwen Bridge, remove the scoped local CA from System Keychain, and clean up /etc/hosts."
             )
-            let (code, output) = try executeHelper(promptText: promptText, args: ["uninstall", "--skip-trust-remove"])
+            var helperArgs = ["uninstall"]
+            // Only skip root-side trust removal when Aqua explicitly verified or removed Admin trust.
+            if case .handledInAqua = trustRemoval {
+                helperArgs.append("--skip-trust-remove")
+            }
+            let (code, output) = try executeHelper(promptText: promptText, args: helperArgs)
             let outcome = parseOutput(command: "uninstall", exitCode: code, rawOutput: output)
             return outcome
         } catch {
@@ -893,7 +922,7 @@ enum BuiltInQwenBridgeRunner {
     }
 
     static func testConnection(config: QwenBridgeConfig) -> (ok: Bool, summary: String) {
-        QwenBridgeLLMClient.testConnection(config: config)
+        QwenBridgeLLMClient.testConnection(config: config, language: AppLanguageManager.current.rawValue)
     }
 
     /// Runs a zero-sudo end-to-end probe against the live local 443 QwenBridge daemon
@@ -959,15 +988,20 @@ enum BuiltInQwenBridgeRunner {
                 en: "Unexpected response from local port 443 bridge (HTTP \(statusCode)). Click Save & Reload below to recover."
             ))
         }
-        if sse.contains("大模型调用失败") || sse.contains("尚未配置完整") {
+        if sse.contains("大模型调用失败")
+            || sse.contains("尚未配置完整")
+            || sse.contains("模型返回内容为空")
+            || sse.contains("（中断：")
+            || sse.contains("功能已关闭") {
             let errDetail = extractLocalBridgeErrorFromSSE(sse)
             return (false, errDetail)
         }
         let label = modelLabel.isEmpty ? "已配置模型" : modelLabel
+        let jaLabel = modelLabel.isEmpty ? "設定済みモデル" : modelLabel
         let enLabel = modelLabel.isEmpty ? "configured model" : modelLabel
         return (true, L(
             "全链路已通（CA 信任 + 443 守护进程 + 已存 Key + \(label) 正常响应）",
-            ja: "全経路テスト成功（CA 信頼 + 443 サービス + 保存済み Key + \(label) 応答 OK）",
+            ja: "全経路テスト成功（CA 信頼 + 443 サービス + 保存済み Key + \(jaLabel) 応答 OK）",
             en: "End-to-end check passed (CA trusted + port 443 daemon + saved key + \(enLabel) responded)"
         ))
     }
@@ -988,7 +1022,7 @@ enum BuiltInQwenBridgeRunner {
     }
 
     static func fetchAvailableModels(config: QwenBridgeConfig) -> (ok: Bool, chatModels: [String], imageModels: [String], summary: String) {
-        QwenBridgeLLMClient.fetchAvailableModels(config: config)
+        QwenBridgeLLMClient.fetchAvailableModels(config: config, language: AppLanguageManager.current.rawValue)
     }
 
     private static func applyLocalCATrustInAquaIfNeeded(rawHelperOutput: String) -> BuiltInQwenBridgeOutcome? {
@@ -1044,18 +1078,25 @@ enum BuiltInQwenBridgeRunner {
         ))
     }
 
-    private static func removeLocalCATrustInAquaIfNeeded() -> BuiltInQwenBridgeOutcome? {
+    private enum AquaTrustRemovalResult {
+        case handledInAqua
+        case fallbackToHelper
+        case cancelled
+    }
+
+    private static func removeLocalCATrustInAquaIfNeeded() -> AquaTrustRemovalResult {
         let certPath = QwenBridgeConstants.publicCACertPath
         guard QwenBridgeTrustTool.isRegularRootOwnedFile(certPath),
-              let cert = QwenBridgeTrustTool.loadCertificate(fromPEMPath: certPath),
-              QwenBridgeTrustTool.isTrustedInAdminDomain(cert) else {
-            return nil
+              let cert = QwenBridgeTrustTool.loadCertificate(fromPEMPath: certPath) else {
+            return .fallbackToHelper
+        }
+        if !QwenBridgeTrustTool.isTrustedInAdminDomain(cert) {
+            return .handledInAqua
         }
         let status = QwenBridgeTrustTool.removeAdminTrust(cert)
-        if status == errSecSuccess { return nil }
+        if status == errSecSuccess { return .handledInAqua }
         if status == errSecUserCanceled || status == -60006 { return .cancelled }
-        // Non-fatal if already removed or non-interactive; let root helper still delete from System.keychain.
-        return nil
+        return .fallbackToHelper
     }
 
     private static func runWithConfig(subcommand: String, config: QwenBridgeConfig) -> BuiltInQwenBridgeOutcome {
@@ -1063,8 +1104,31 @@ enum BuiltInQwenBridgeRunner {
             let cfgData = try JSONEncoder().encode(config)
             let tempCfg = FileManager.default.temporaryDirectory
                 .appendingPathComponent("MacOverseasQwenCfg-" + UUID().uuidString + ".json")
-            FileManager.default.createFile(atPath: tempCfg.path, contents: cfgData, attributes: [.posixPermissions: 0o600])
+            let fd = open(tempCfg.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else {
+                throw BuiltInError(L("创建临时配置文件失败。", ja: "一時設定ファイルの作成に失敗しました。", en: "Failed to create temporary configuration file."))
+            }
             defer { try? FileManager.default.removeItem(at: tempCfg) }
+            var writeOK = false
+            cfgData.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { writeOK = true; return }
+                var written = 0
+                while written < rawBuf.count {
+                    let n = Darwin.write(fd, base.advanced(by: written), rawBuf.count - written)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        return
+                    }
+                    written += n
+                }
+                writeOK = true
+            }
+            _ = fchmod(fd, 0o600)
+            _ = fsync(fd)
+            _ = close(fd)
+            guard writeOK else {
+                throw BuiltInError(L("写入临时配置文件失败。", ja: "一時設定ファイルの書き込みに失敗しました。", en: "Failed to write temporary configuration file."))
+            }
 
             let promptText = (subcommand == "update-config")
                 ? L("Mac外区伴侣需要管理员权限以更新加密保存的千问桥接模型配置并热重载服务。", ja: "MacOverseas は Qwen ブリッジの設定を更新しサービスをリロードするため管理者権限を必要とします。", en: "MacOverseas needs administrator privileges to update the encrypted Qwen Bridge config and reload the service.")

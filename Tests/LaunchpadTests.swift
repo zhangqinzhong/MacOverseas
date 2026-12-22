@@ -25,7 +25,9 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if request.httpMethod == "GET" {
-            let fixture = url.host == "chatgpt.com" ? "ip=203.0.113.41\nloc=US\n" : "US"
+            let fixture = url.host == "my.ippure.com"
+                ? #"{"ip":"203.0.113.89","fraudScore":27,"isResidential":false,"countryCode":"US","city":"Hidden City","asn":99999}"#
+                : url.host == "chatgpt.com" ? "ip=203.0.113.41\nloc=US\n" : "US"
             client?.urlProtocol(self, didLoad: Data(fixture.utf8))
         }
         client?.urlProtocolDidFinishLoading(self)
@@ -37,6 +39,7 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         NSApp.setActivationPolicy(.accessory)
         let suite = "MacOverseas.OfficialTest." + UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
+        AppLanguageManager.apply(preference: .zhHans, defaults: prefs)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally(); prefs.removePersistentDomain(forName: suite) }
         // 0. Built-in RegionSpoof bundled file SHA-256 verification & output classifier (zero sudo)
@@ -47,8 +50,38 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         if case .needsPrivacyApproval = RegionSpoofParser.classify(command: .install, exitCode: 0, rawOutput: "kext 需要你先手动批准一次\ncom.local.RegionSpoof 被阻止") {} else {
             fatalError("expected needsPrivacyApproval")
         }
-        if case .needsRecoveryMode = RegionSpoofParser.classify(command: .install, exitCode: 1, rawOutput: "当前 SIP 配置仍强制 kext 签名") {} else {
-            fatalError("expected needsRecoveryMode")
+        let sipBlockedLog = "✗ 当前 SIP 配置仍强制 kext 签名 —— ad-hoc kext 无法加载。"
+        let bootPolicyBlockedLog = "✗ 本地启动策略未允许第三方 kext(bputil: 3rd Party Kexts Status: Disabled)。"
+        let auxBlockedLog = "! kext 加载被启动策略拦住(第三方 kext 未允许):\nError: auxiliary extensions not allowed"
+        let measureRecoveryNoticeHeight: (String) -> CGFloat = { text in
+            let tf = NSTextField(wrappingLabelWithString: text)
+            tf.font = .systemFont(ofSize: 12.5, weight: .regular)
+            return ceil(tf.sizeThatFits(NSSize(width: 362, height: 400)).height)
+        }
+        for (lang, policyNeedle, sipNeedle) in [
+            (AppLanguage.zhHans, "启动安全性实用工具", "重置 SIP"),
+            (AppLanguage.ja, "起動セキュリティユーティリティ", "リセットされます"),
+            (AppLanguage.en, "Startup Security Utility", "resets SIP"),
+        ] {
+            AppLanguageManager.withLanguage(lang) {
+                if case .needsRecoveryMode(let summary, _) = RegionSpoofParser.classify(command: .install, exitCode: 1, rawOutput: bootPolicyBlockedLog) {
+                    precondition(summary.contains("3rd Party Kexts: Disabled") && summary.contains(policyNeedle), "boot policy summary missing key guidance in \(lang): \(summary)")
+                    precondition(measureRecoveryNoticeHeight(summary) <= 136, "boot policy summary overflows showNotice in \(lang): \(measureRecoveryNoticeHeight(summary))px")
+                } else {
+                    fatalError("expected needsRecoveryMode for bputil boot policy block in \(lang)")
+                }
+                if case .needsRecoveryMode(let auxSummary, _) = RegionSpoofParser.classify(command: .install, exitCode: 0, rawOutput: auxBlockedLog) {
+                    precondition(auxSummary.contains("3rd Party Kexts: Disabled") && auxSummary.contains(policyNeedle), "aux extension block must route to boot policy guidance in \(lang)")
+                } else {
+                    fatalError("expected needsRecoveryMode for auxiliary extensions not allowed in \(lang)")
+                }
+                if case .needsRecoveryMode(let sipSummary, _) = RegionSpoofParser.classify(command: .install, exitCode: 1, rawOutput: sipBlockedLog) {
+                    precondition(sipSummary.contains("csrutil enable --without kext") && sipSummary.contains(sipNeedle), "SIP summary missing key guidance in \(lang): \(sipSummary)")
+                    precondition(measureRecoveryNoticeHeight(sipSummary) <= 136, "SIP summary overflows showNotice in \(lang): \(measureRecoveryNoticeHeight(sipSummary))px")
+                } else {
+                    fatalError("expected needsRecoveryMode for SIP block in \(lang)")
+                }
+            }
         }
         if case .succeeded = RegionSpoofParser.classify(command: .install, exitCode: 0, rawOutput: "Apple 智能已开启! GREYMATTER=4") {} else {
             fatalError("expected succeeded")
@@ -466,9 +499,103 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         click("确认设置")
         click("我已确认完成")
         precondition(app.state!.pendingScenarios.isEmpty)
-        precondition(findButton("好的", inside: app.overlay!.body) != nil)
-        click("好的")
+        let target = app.state!.availableLaunchTarget(for: .chatgptExtension)!
+        click(target.buttonTitle)
+        precondition(app.lastLaunchedTarget?.action == target.action)
         precondition(app.overlay == nil && batch.isHidden)
+        // #21: a ready Mac defaults straight to the first relevant feature (never a disabled item or implicit full export).
+        let proxyFeatures = ScenarioID.launchpadTiles.filter(\.needsProxyRules)
+        precondition(LaunchpadState(snapshot: readySnap, manualConfirmed: []).pendingProxyScenarios.isEmpty)
+        let mapsOnly = makeSnapshot(region: overseas, probes: makeProbes(mapsTile: .timeout))
+        precondition(LaunchpadState(snapshot: mapsOnly, manualConfirmed: ["gpt.step2"]).pendingProxyScenarios == [.intlMaps])
+        let pccOnly = makeSnapshot(region: overseas, probes: makeProbes(pccRelay: .timeout))
+        precondition(LaunchpadState(snapshot: pccOnly, manualConfirmed: ["gpt.step2"]).pendingProxyScenarios == [.appleIntelligence, .chatgptExtension])
+        app.showProxyRules()
+        let ruleBody = app.overlay!.body
+        let pickers = collectSubviews(of: NSPopUpButton.self, inside: ruleBody)
+        let scope = pickers.first { $0.itemTitles.contains("全部规则") }!
+        let format = pickers.first { $0.itemTitles.contains(ProxyClientKind.clashYAML.shortName) }!
+        let code = collectSubviews(of: NSTextView.self, inside: ruleBody).first!
+        let copyRules = findButton("仅复制规则", inside: ruleBody)!
+        precondition(!scope.itemTitles.contains("当前代理待办"), "no disabled Pending Proxy Steps item when pending is empty")
+        precondition(scope.itemTitles.count == proxyFeatures.count + 1)
+        precondition(scope.titleOfSelectedItem == ScenarioID.appleIntelligence.tileCaption)
+        precondition(code.string == ProxyRuleGenerator.generate(client: .clashYAML, scenarios: [.appleIntelligence]) && copyRules.isEnabled)
+        precondition(!code.string.contains("使用说明："), "copied/previewed rules must never contain plain-text instructions")
+        func chooseRuleOption(_ picker: NSPopUpButton, _ title: String) {
+            picker.selectItem(withTitle: title)
+            precondition(picker.titleOfSelectedItem == title)
+            precondition(picker.sendAction(picker.action, to: picker.target))
+        }
+        for feature in proxyFeatures {
+            chooseRuleOption(scope, feature.tileCaption)
+            for client in ProxyClientKind.allCases {
+                chooseRuleOption(format, client.shortName)
+                let expected = ProxyRuleGenerator.generate(client: client, scenarios: [feature])
+                precondition(!expected.isEmpty && code.string == expected && !code.isEditable)
+                precondition(copyRules.isEnabled && copyRules.title == "仅复制规则")
+                click("仅复制规则")
+                precondition(board.string(forType: .string) == expected && copyRules.title == "已复制")
+            }
+        }
+        chooseRuleOption(scope, "全部规则")
+        precondition(code.string == ProxyRuleGenerator.generate(client: .routerTransparent, scenarios: ScenarioID.allCases))
+        click("关闭")
+        // Pending proxy steps -> item 0 is "当前代理待办" and selected by default
+        app.apply(snapshot: mapsOnly, confirmed: ["gpt.step2"])
+        app.showProxyRules()
+        let pendingBody = app.overlay!.body
+        let pendingScope = collectSubviews(of: NSPopUpButton.self, inside: pendingBody).first { $0.itemTitles.contains("全部规则") }!
+        precondition(pendingScope.itemTitles.count == proxyFeatures.count + 2 && pendingScope.titleOfSelectedItem == "当前代理待办")
+        let pendingText = collectSubviews(of: NSTextView.self, inside: pendingBody).first!.string
+        precondition(pendingText == ProxyRuleGenerator.generate(client: .clashYAML, scenarios: [.intlMaps]))
+        click("关闭")
+        app.apply(snapshot: pccOnly, confirmed: ["gpt.step2"])
+        app.showProxyRules()
+        let pccPendingText = collectSubviews(of: NSTextView.self, inside: app.overlay!.body).first!.string
+        precondition(pccPendingText == ProxyRuleGenerator.generate(client: .clashYAML, scenarios: [.appleIntelligence, .chatgptExtension]))
+        click("关闭")
+        // Intel Mac with no pending proxy steps defaults directly to Apple News (first Intel-supported feature)
+        let intelReadySnap = SystemEnvironmentSnapshot(
+            hardwareModel: "MacBookPro16,1", architecture: "Intel (x86_64)", isAppleSilicon: false,
+            osVersionString: "Version 15.6", regionClass: overseas,
+            sip: SIPStatusInfo(rawSummary: "Enabled", isEnabled: true, isCustom: false, kextSigningDisabled: false),
+            hasRegionSpoofKext: false, amfiBypassDetected: false, macGPS: nil,
+            detectedProxyClient: .clashYAML, detectedProxyAppName: "Clash Verge", detectedProxyAppPath: nil,
+            primaryLanguage: "zh-Hans-CN", localeIdentifier: "zh-Hans_US", systemRegionCode: "US",
+            countrydPresent: true, countrydLocked: true, countrydCombined: ["US"], countrydWiFi: ["US"], countrydGeoIP: ["US"],
+            geoServicesCountryCode: "US", tileGroupStatus: .international,
+            eligibility: readySnap.eligibility, probes: makeProbes()
+        )
+        app.apply(snapshot: intelReadySnap, confirmed: [])
+        app.showProxyRules()
+        let intelScope = collectSubviews(of: NSPopUpButton.self, inside: app.overlay!.body).first { $0.itemTitles.contains("全部规则") }!
+        precondition(intelScope.titleOfSelectedItem == ScenarioID.appleNews.tileCaption, "Intel Mac should default to Apple News instead of unsupported Apple Intelligence")
+        click("关闭")
+        // Trilingual (zh-Hans / ja / en) zero-truncation check for showProxyRules()
+        app.apply(snapshot: pccOnly, confirmed: ["gpt.step2"])
+        for lang in [AppLanguage.zhHans, .ja, .en] {
+            AppLanguageManager.withLanguage(lang) {
+                app.showProxyRules()
+                let modalBody = app.overlay!.body
+                let copyBtn = collectSubviews(of: LaunchActionButton.self, inside: modalBody).first { $0.frame.minY > 280 }!
+                let btnFont = copyBtn.font ?? NSFont.systemFont(ofSize: 13, weight: .medium)
+                let btnTextW = ceil((copyBtn.title as NSString).size(withAttributes: [.font: btnFont]).width)
+                let btnAvailW = copyBtn.bounds.width - 20 - (copyBtn.image?.size.width ?? 0) - 5
+                precondition(btnTextW <= btnAvailW + 1, "\(lang.rawValue) showProxyRules copy button truncated: '\(copyBtn.title)' \(btnTextW)px > \(btnAvailW)px")
+                for tf in modalBody.subviews.compactMap({ $0 as? NSTextField }) where !tf.isHidden && !tf.stringValue.isEmpty {
+                    let neededW = ceil((tf.stringValue as NSString).size(withAttributes: [.font: tf.font!]).width)
+                    precondition(neededW <= tf.frame.width + 2, "\(lang.rawValue) showProxyRules label truncated: '\(tf.stringValue)' \(neededW)px > \(tf.frame.width)px")
+                    if tf.frame.minY > 280 {
+                        precondition(tf.frame.maxX + 8 <= copyBtn.frame.minX, "\(lang.rawValue) showProxyRules hint overlaps copy button")
+                    }
+                }
+                click(L("关闭", ja: "閉じる", en: "Close"))
+            }
+        }
+        app.apply(snapshot: readySnap, confirmed: ["gpt.step2"])
+
+        app.apply(snapshot: readySnap, confirmed: ["gpt.step2"])
         // Verify Apple CDN guidance in Apple Intelligence and Recovery. when hosts active
         let slowCDNSnap = SystemEnvironmentSnapshot(
             hardwareModel: "Mac15,9",
@@ -535,6 +662,14 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         precondition(findButton("复制直连规则（长期治本）", inside: app.overlay!.body) != nil)
         precondition(findButton("预览代理配置建议", inside: app.overlay!.body) != nil)
         precondition(findButton("临时一键提速（旁路由应急）", inside: app.overlay!.body) == nil)
+        let beforePreview = board.changeCount
+        click("预览代理配置建议")
+        precondition(board.changeCount == beforePreview)
+        click("一键复制")
+        let cdnPrompt = board.string(forType: .string)!
+        precondition(cdnPrompt.contains("DOMAIN-SUFFIX,cdn-apple.com,DIRECT"))
+        precondition(cdnPrompt.contains("Clash Verge"), "CDN AI handoff should mention detected proxy client")
+        precondition(!cdnPrompt.contains("PROCESS-NAME,") && !cdnPrompt.contains("ls.apple.com"))
         click("关闭")
         app.apply(snapshot: readySnap, confirmed: ["gpt.step2"])
         precondition(!app.state!.shouldShowAppleCDNNotice, "no CDN clutter when fast and idle")
@@ -572,6 +707,28 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         precondition(localMaps.remainingSteps(for: .intlMaps).first?.id == "maps.step2")
         precondition(LaunchpadState(snapshot: makeSnapshot(region: overseas, eligibility: .empty), manualConfirmed: []).status(for: .appleIntelligence) == .unknownEligibility)
         click("网络检测")
+        click("IP 纯净度")
+        precondition(OfflineProbeProtocol.take().isEmpty)
+        click("返回")
+        click("关闭")
+        precondition(OfflineProbeProtocol.take().isEmpty)
+        click("网络检测")
+        click("IP 纯净度")
+        let beforeIPQuery = board.changeCount
+        click("查询一次")
+        let limitIP = Date().addingTimeInterval(4)
+        let query = findButton("查询一次", inside: app.overlay!.body)!
+        while !query.isEnabled && Date() < limitIP { RunLoop.main.run(until: Date().addingTimeInterval(0.015)) }
+        precondition(query.isEnabled)
+        precondition(OfflineProbeProtocol.take() == ["GET https://my.ippure.com/v1/info"])
+        let ipLabels = collectSubviews(of: NSTextField.self, inside: app.overlay!.body).map { $0.stringValue }
+        precondition(ipLabels.contains("27 / 100") && ipLabels.contains("US") && ipLabels.contains("非住宅"))
+        precondition(!ipLabels.joined().contains("203.0.113") && !ipLabels.joined().contains("Hidden City"))
+        precondition(!app.state!.sanitizedReport.contains("203.0.113") && board.changeCount == beforeIPQuery)
+        precondition(!app.state!.snapshot.probes.wasTested)
+        for invalid in ["{}", "not json", #"{"fraudScore":120}"#, #"{"fraudScore":-1}"#, #"{"fraudScore":1,"countryCode":"secret"}"#] {
+            precondition(IPReputation.parse(Data(invalid.utf8)) == nil)
+        }
         click("关闭")
         click("定位")
         precondition(findButton("美国 · 旧金山", inside: app.overlay!.body) != nil)
@@ -757,14 +914,92 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         app.apply(snapshot: qwenCHLocked, confirmed: ["gpt.step2"])
         rootView.layoutSubtreeIfNeeded()
         precondition(tiles[2].status == .bridgeReady, "27.3 CH/A Mac without bridge must show 免 SIP 可用 on QwenBridge 27.3+ tile")
-        tiles[2].performClick(nil)
-        precondition(app.overlay != nil && app.overlay!.body.frame.width == 560 && app.overlay!.body.frame.height == 356, "QwenBridge 27.3+ tile must open 560x356 QwenBridge modal directly on 27.3 CH/A")
+        let routeGuideBtn = findButton("路线怎么选？", inside: grid)
+        precondition(routeGuideBtn?.isHidden == false && routeGuideBtn?.isEnabled == true)
+        precondition(app.state?.shouldOfferAIRouteGuide == true)
+        precondition(app.state?.buildAIHandoff(for: nil)?.contains("动手前先二选一确认") == true)
+        tiles[0].performClick(nil)
+        precondition(app.overlay?.body.frame.width == 544 && app.overlay?.body.frame.height == 326, "First AI tile opens route guide")
         click("关闭")
+        tiles[2].performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 544 && app.overlay!.body.frame.height == 326, "Dismissing route guide without picking must keep showing the guide on next AI tile click")
+        let pickNoSIPBtn = findButton("选免 SIP 路线", inside: app.overlay!.body)
+        let pickOverseasBtn = findButton("选全套海外路线", inside: app.overlay!.body)
+        precondition(pickNoSIPBtn != nil && pickOverseasBtn != nil, "Route guide modal must expose both 选免 SIP 路线 and 选全套海外路线 CTAs")
+        pickNoSIPBtn!.performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 560 && app.overlay!.body.frame.height == 356, "选免 SIP 路线 must route straight to 560x356 QwenBridge modal")
+        click("关闭")
+
+        // Second click on tiles[2] opens QwenBridge modal directly without re-showing the one-time route guide
+        tiles[2].performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 560 && app.overlay!.body.frame.height == 356, "Subsequent QwenBridge 27.3+ tile click must open 560x356 QwenBridge modal directly")
+        click("关闭")
+
+        // Clicking 路线怎么选？ header pill reopens the comparison card anytime, and 选全套海外路线 routes into Apple Intelligence flow
+        routeGuideBtn!.performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 544 && app.overlay!.body.frame.height == 326, "Header 路线怎么选？ pill must reopen 544x326 comparison card")
+        findButton("选全套海外路线", inside: app.overlay!.body)!.performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 520, "选全套海外路线 must route into Apple Intelligence flow without looping guide")
+        // Verify Recovery Mode anti-stupid brake on 3-card modal AND on the 3-step Recovery Mode guide modal itself
+        let recChoiceTile = findButton("进恢复模式解锁", inside: app.overlay!.body)
+        precondition(recChoiceTile != nil, "Uncommitted 27.3 CH/A Apple Intelligence 3-card modal must label Recovery Mode cost explicitly")
+        recChoiceTile!.performClick(nil)
+        findButton("查看 3 步恢复模式引导", inside: app.overlay!.body)!.performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.height == 344, "27.3 CH/A Recovery Mode guide modal must include Zero-SIP bridge escape brake")
+        let escapeToBridgeBtn = findButton("只想给 Siri 换模型？无需关 SIP，点此改用免 SIP 桥接", inside: app.overlay!.body)
+        precondition(escapeToBridgeBtn != nil, "Recovery Mode guide modal must expose direct escape CTA to QwenBridge on 27.3 CH/A")
+        escapeToBridgeBtn!.performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 560 && app.overlay!.body.frame.height == 356, "Recovery Mode escape CTA must jump directly into QwenBridge modal")
+        click("关闭")
+
+        // Verify trilingual (zh/ja/en) zero-truncation on route guide modal CTAs, header pill, recovery brake tile & recovery escape CTA
+        for (lang, pillTitle, leftCTA, rightCTA, recTileTitle, escapeTitle, closeTitle) in [
+            (AppLanguage.zhHans, "路线怎么选？", "选免 SIP 路线", "选全套海外路线", "进恢复模式解锁", "只想给 Siri 换模型？无需关 SIP，点此改用免 SIP 桥接", "关闭"),
+            (AppLanguage.ja, "ルート比較", "SIP 不要ルートを選ぶ", "海外フル解除を選ぶ", "リカバリで解除", "Siri モデル切替だけ？リカバリ不要の SIP 不要ブリッジへ", "閉じる"),
+            (AppLanguage.en, "Compare Routes", "Use No-SIP Route", "Use Overseas Route", "Recovery Unlock", "Just want Any AI for Siri? Skip Recovery → No-SIP Bridge", "Close"),
+        ] {
+            AppLanguageManager.withLanguage(lang) {
+                app.showAIRouteGuideModal(originScenario: nil)
+                guard let body = app.overlay?.body else { fatalError("expected route guide modal in \(lang)") }
+                for ctaTitle in [leftCTA, rightCTA] {
+                    guard let btn = findButton(ctaTitle, inside: body) else { fatalError("missing CTA '\(ctaTitle)' in \(lang)") }
+                    let font = btn.font ?? NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+                    let tw = ceil((btn.title as NSString).size(withAttributes: [.font: font]).width)
+                    let avail = btn.bounds.width - 20 - (btn.image?.size.width ?? 0) - 5
+                    precondition(tw <= avail + 1, "route guide CTA truncated in \(lang): '\(ctaTitle)' \(tw)px > \(avail)px")
+                }
+                let pFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+                let pTW = ceil((pillTitle as NSString).size(withAttributes: [.font: pFont]).width)
+                precondition(pTW + 14 + 28 <= 136, "route guide header pill width exceeded in \(lang): \(pillTitle)")
+                findButton(rightCTA, inside: body)!.performClick(nil)
+                guard let choiceBody = app.overlay?.body, let rBtn = findButton(recTileTitle, inside: choiceBody) else {
+                    fatalError("missing recovery choice tile '\(recTileTitle)' in \(lang)")
+                }
+                let rFont = rBtn.font ?? NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+                let rTW = ceil((rBtn.title as NSString).size(withAttributes: [.font: rFont]).width)
+                precondition(rTW <= rBtn.bounds.width - 18, "recovery choice tile truncated in \(lang): '\(recTileTitle)' \(rTW)px > \(rBtn.bounds.width - 18)px")
+                rBtn.performClick(nil)
+                let stepGuideTitles: [AppLanguage: String] = [
+                    .zhHans: "查看 3 步恢复模式引导",
+                    .ja: "リカバリ 3 ステップガイドを見る",
+                    .en: "View 3-Step Recovery Guide",
+                ]
+                findButton(stepGuideTitles[lang]!, inside: app.overlay!.body)!.performClick(nil)
+                guard let recBody = app.overlay?.body, let escBtn = findButton(escapeTitle, inside: recBody) else {
+                    fatalError("missing recovery escape CTA '\(escapeTitle)' in \(lang)")
+                }
+                let eFont = escBtn.font ?? NSFont.systemFont(ofSize: 12, weight: .semibold)
+                let eTW = ceil((escBtn.title as NSString).size(withAttributes: [.font: eFont]).width)
+                let eAvail = escBtn.bounds.width - 20 - (escBtn.image?.size.width ?? 0) - 5
+                precondition(eTW <= eAvail + 1, "recovery escape CTA truncated in \(lang): '\(escapeTitle)' \(eTW)px > \(eAvail)px")
+                click(closeTitle)
+            }
+        }
 
         tiles[1].performClick(nil)
         precondition(app.overlay != nil && app.overlay!.body.frame.width == 520 && app.overlay!.body.frame.height == 236, "27.3 ChatGPT tile modal should open in balanced 3-card 520x236 layout")
         let qbHeroTile = findButton("免 SIP 换大模型", inside: app.overlay!.body)
-        precondition(qbHeroTile != nil && findButton("预览排障文本", inside: app.overlay!.body) != nil && findButton("开始设置", inside: app.overlay!.body) != nil, "CH/A 27.3 Qwen-track ChatGPT modal must expose 3 equal first-class choice tiles including 免 SIP 换大模型")
+        precondition(qbHeroTile != nil && findButton("预览排障文本", inside: app.overlay!.body) != nil && findButton("进恢复模式解锁", inside: app.overlay!.body) != nil, "CH/A 27.3 Qwen-track ChatGPT modal must expose 3 equal first-class choice tiles including 免 SIP 换大模型")
         qbHeroTile!.performClick(nil)
         precondition(app.overlay != nil && app.overlay!.body.frame.width == 560 && app.overlay!.body.frame.height == 356, "QwenBridge modal should open at 560x356")
         precondition(findButton("启用免 SIP 千问桥接", inside: app.overlay!.body) != nil && findButton("测试连通（免密码）", inside: app.overlay!.body) != nil, "QwenBridge install modal buttons must be present")
@@ -806,6 +1041,12 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         freshSwitch.performClick(nil)
         precondition(newField.stringValue.isEmpty)
         precondition(freshURL.isEditable && freshURL.stringValue.isEmpty && freshSwitch.isHidden, "Clicking 切换中转站 must unlock baseURL and switch to Custom/Relay")
+        newField.stringValue = "fixture-only"
+        freshURL.selectText(nil)
+        guard let editor = freshURL.currentEditor() as? NSTextView else { fatalError("Missing custom URL field editor") }
+        editor.insertText("https://example.invalid/v1", replacementRange: NSRange(location: 0, length: 0))
+        precondition(newField.stringValue.isEmpty, "Editing a custom endpoint must clear the previous key")
+        precondition(OfflineProbeProtocol.take().isEmpty)
         click("关闭")
 
         // Active healthy QwenBridge satisfies gpt.step0 & gpt.step1 on CH/A 27.3 Mac, appears in diagnostic report, and shows Recovery uninstall button
@@ -825,12 +1066,51 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         )
         let qwenBridgedState = LaunchpadState(snapshot: qwenBridgedSnap, manualConfirmed: ["gpt.step2"])
         precondition(qwenBridgedState.status(for: .chatgptExtension) == .available, "healthy zero-SIP QwenBridge must satisfy ChatGPT extension on CH/A 27.3 Mac")
+        precondition(qwenBridgedState.status(for: .appleIntelligence) == .bridgeCovered && !qwenBridgedState.pendingScenarios.contains(.appleIntelligence), "healthy zero-SIP QwenBridge must mark Apple Intelligence tile as bridgeCovered (桥接无需) and remove it from pendingScenarios")
         let bridgedReport = CompanionPromptGenerator.diagnosticReport(snapshot: qwenBridgedSnap, appVersion: "test")
         precondition(bridgedReport.contains("QwenBridge") && bridgedReport.contains("gpt-5.4"), "diagnostic report must include healthy QwenBridge status")
 
         app.apply(snapshot: qwenBridgedSnap, confirmed: ["gpt.step2"])
         rootView.layoutSubtreeIfNeeded()
+        precondition(tiles[0].status == .bridgeCovered && tiles[0].status?.label == "桥接无需", "Active QwenBridge must mark Apple Intelligence tile as 桥接无需 instead of orange pending")
         precondition(tiles[2].status == .bridgeRunning, "Active QwenBridge must show green 运行中 status on QwenBridge 27.3+ tile")
+        precondition(app.state?.shouldOfferAIRouteGuide == false && routeGuideBtn!.isHidden, "Active QwenBridge must hide the 路线怎么选？ beginner pill")
+        // Clicking bridgeCovered Apple Intelligence tile offers Open Siri (primary) + Switch to Overseas escape hatch
+        app.lastLaunchedTarget = nil
+        tiles[0].performClick(nil)
+        precondition(app.overlay != nil && findButton("打开 Siri", inside: app.overlay!.body) != nil && findButton("仍要切海外版", inside: app.overlay!.body) != nil, "bridgeCovered Apple Intelligence notice must offer 打开 Siri and 仍要切海外版")
+        findButton("打开 Siri", inside: app.overlay!.body)!.performClick(nil)
+        precondition(app.overlay == nil && app.lastLaunchedTarget?.action == .application(path: "/System/Applications/Siri.app", bundleID: "com.apple.siri.launcher"), "Clicking 打开 Siri on bridgeCovered notice must launch Siri.app and dismiss overlay")
+        tiles[0].performClick(nil)
+        findButton("仍要切海外版", inside: app.overlay!.body)!.performClick(nil)
+        precondition(app.overlay != nil && app.overlay!.body.frame.width == 520, "仍要切海外版 must still let user open the overseas flow")
+        click("关闭")
+
+        // Issue #28: Available scenarios expose one-click launch CTA (e.g. Apple News direct launch bypassing Spotlight) across zh/ja/en without button truncation
+        app.apply(snapshot: readySnap, confirmed: ["gpt.step2"])
+        rootView.layoutSubtreeIfNeeded()
+        app.lastLaunchedTarget = nil
+        tiles[3].performClick(nil) // Apple News
+        precondition(app.overlay != nil && findButton("打开 Apple News", inside: app.overlay!.body) != nil, "Available Apple News notice must expose 打开 Apple News button (Issue #28)")
+        findButton("打开 Apple News", inside: app.overlay!.body)!.performClick(nil)
+        precondition(app.overlay == nil && app.lastLaunchedTarget?.action == .application(path: "/System/Applications/News.app", bundleID: "com.apple.news"), "Clicking 打开 Apple News must launch /System/Applications/News.app directly")
+        precondition(app.state?.availableLaunchTarget(for: .chatgptExtension, chatGPTAppExists: true)?.action == .application(path: "/Applications/ChatGPT.app", bundleID: "com.openai.chat"))
+        precondition(app.state?.availableLaunchTarget(for: .chatgptExtension, chatGPTAppExists: false)?.action == .application(path: "/System/Applications/Siri.app", bundleID: "com.apple.siri.launcher"))
+        precondition(qwenBridgedState.availableLaunchTarget(for: .chatgptExtension, chatGPTAppExists: true)?.action == .application(path: "/System/Applications/Siri.app", bundleID: "com.apple.siri.launcher"))
+        for lang in [AppLanguage.zhHans, AppLanguage.ja, AppLanguage.en] {
+            AppLanguageManager.withLanguage(lang) {
+                for scenario in ScenarioID.launchpadTiles {
+                    guard let target = app.state?.availableLaunchTarget(for: scenario, chatGPTAppExists: true) else {
+                        fatalError("missing availableLaunchTarget for \(scenario) in \(lang)")
+                    }
+                    let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+                    let tw = ceil((target.buttonTitle as NSString).size(withAttributes: [.font: font]).width)
+                    precondition(tw <= 150, "availableLaunchTarget button truncated in \(lang) for \(scenario): '\(target.buttonTitle)' \(tw)px > 150px")
+                }
+            }
+        }
+        app.apply(snapshot: qwenBridgedSnap, confirmed: ["gpt.step2"])
+        rootView.layoutSubtreeIfNeeded()
         click("安全回退")
         precondition(app.overlay != nil && findButton("一键停用并清理千问桥接", inside: app.overlay!.body) != nil, "Recovery modal must expose 1-click QwenBridge uninstall button when installed")
         click("关闭")
@@ -924,7 +1204,7 @@ final class OfflineProbeProtocol: URLProtocol, @unchecked Sendable {
         click("中/日/EN")
         precondition(AppLanguageManager.current == .zhHans)
         precondition(OfflineProbeProtocol.take().isEmpty)
-        print("PASS: integrity, recovery, eight scenarios, manual copy, local-only checks, 9/10 allowlisted requests and Chinese/Japanese/English UI and Qwen opt-in")
+        print("PASS: integrity, recovery, eight scenarios, manual copy, local-only checks, 9/10 allowlisted requests, independent on-demand IPPure query and Chinese/Japanese/English UI and Qwen opt-in")
     }
 }
 #endif

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Security
 
-let appVersionString = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+let appVersionString = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.4"
 
 // MARK: - Live Background Network Prober (Non-blocking, Serialized DNS, Manual Only)
 
@@ -404,5 +404,51 @@ enum LiveNetworkProber {
                 finishOnce(true)
             }
         }
+    }
+}
+
+// Independent of LiveNetworkProber. Only an explicit, one-shot user action calls this client.
+struct IPReputation: Decodable, Equatable {
+    let fraudScore: Int
+    let countryCode: String?
+    let isResidential: Bool?
+
+    static func parse(_ data: Data) -> IPReputation? {
+        guard data.count <= 32768,
+              let reply = try? JSONDecoder().decode(Self.self, from: data),
+              (0...100).contains(reply.fraudScore) else { return nil }
+        if let code = reply.countryCode,
+           (code.utf8.count != 2 || !code.utf8.allSatisfy({ (65...90).contains($0) })) { return nil }
+        return reply
+    }
+}
+
+enum IPReputationQuery {
+    // Neither standard Apple checks nor reports share the request, response, or session.
+    static func start(completion: @escaping (IPReputation?) -> Void) -> URLSessionDataTask {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.urlCredentialStorage = nil
+        cfg.timeoutIntervalForRequest = 7
+        cfg.timeoutIntervalForResource = 9
+        #if LAUNCHPAD_TEST
+        cfg.protocolClasses = [OfflineProbeProtocol.self]
+        #endif
+        let session = URLSession(configuration: cfg, delegate: ProviderSessionDelegate(), delegateQueue: nil)
+        let url = URL(string: "https://my.ippure.com/v1/info")!
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("MacOverseas/" + appVersionString, forHTTPHeaderField: "User-Agent")
+        let task = session.dataTask(with: req) { data, response, error in
+            let http = response as? HTTPURLResponse
+            let valid = error == nil && http?.url == url && http?.statusCode == 200
+            let value = valid ? data.flatMap(IPReputation.parse) : nil
+            DispatchQueue.main.async { completion(value) }
+        }
+        task.resume()
+        session.finishTasksAndInvalidate()
+        return task
     }
 }

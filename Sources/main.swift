@@ -27,6 +27,14 @@ private final class ClosurePopUpButton: NSPopUpButton {
     }
 }
 
+private final class EndpointField: NSTextField {
+    var onEdit: (() -> Void)?
+    override func textDidChange(_ notification: Notification) {
+        super.textDidChange(notification)
+        onEdit?()
+    }
+}
+
 private final class ClosureSmallButton: NSButton {
     var onClick: (() -> Void)?
     init(title: String = "", symbol: String? = nil, toolTip: String? = nil, action: @escaping () -> Void) {
@@ -64,13 +72,14 @@ private final class ClosureCheckBox: NSButton {
     @objc private func handleToggle() { onToggle?(state == .on) }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let surface = LaunchpadBackdropView(frame: NSRect(x: 0, y: 0, width: 700, height: 396))
     private let readSnapshot: (NetworkProbeSnapshot) -> SystemEnvironmentSnapshot
     private let defaults: UserDefaults
     private let pasteboard: NSPasteboard
     private let manualDoneKey = "manualCompletedStepsV11"
     private let lastPCCRefreshKey = "lastPCCRefreshTimestamp"
+    private let seenAIRouteGuideKey = "seenAIRouteGuideV13"
     private let windowFrameName = "MacOverseasLaunchpadWindowV11"
 
     private var heading: NSTextField!
@@ -79,10 +88,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveryButton: LaunchActionButton!
     private var locationButton: LaunchActionButton!
     private var localButton: LaunchActionButton!
+    private var routeGuideButton: LaunchActionButton!
     private var networkButton: LaunchActionButton!
     private var languageButton: LaunchActionButton!
     private var moreButton: LaunchActionButton!
     private var tiles: [LaunchpadTileID: LaunchTileButton] = [:]
+    private var ipQuery: URLSessionDataTask?
     private(set) var overlay: GlassModalOverlay?
     private(set) var window: NSWindow!
     private(set) var state: LaunchpadState?
@@ -93,6 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recheckOnReturn: ScenarioID?
     private var lastChecked = Date.distantPast
     private var refreshToken = 0
+    #if LAUNCHPAD_TEST
+    var lastLaunchedTarget: ScenarioLaunchTarget?
+    #endif
 
     init(defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general,
          readSnapshot: @escaping (NetworkProbeSnapshot) -> SystemEnvironmentSnapshot = LocalSystemInspector.readSnapshot(probes:)) {
@@ -126,6 +140,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if busyOperation {
+            NSSound.beep()
+            return false
+        }
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            window?.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if busyOperation { NSSound.beep(); return .terminateCancel }
@@ -161,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentView = surface
@@ -200,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button?.font = .systemFont(ofSize: 12, weight: .medium)
         }
         recoveryButton.isEnabled = false
+        routeGuideButton?.isEnabled = false
         networkButton.isEnabled = false
         networkButton.setLoading(true)
         languageButton = grid.place(
@@ -228,6 +259,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBadge = GlassBadgePill(text: L("正在体检…", ja: "診断中…", en: "Checking…"), tint: .secondaryLabelColor, fontSize: 10.5)
         grid.place(statusBadge, 28, 80, 110, 20)
         statusBadge.setLoading(true)
+
+        routeGuideButton = grid.place(
+            LaunchActionButton(
+                L("路线怎么选？", ja: "ルート比較", en: "Compare Routes"),
+                symbol: "arrow.triangle.branch",
+                symbolTint: .controlAccentColor
+            ) { [weak self] _ in
+                self?.showAIRouteGuideModal(originScenario: nil)
+            },
+            146, 80, 108, 20
+        )
+        routeGuideButton.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        routeGuideButton.toolTip = L(
+            "对比「免关 SIP 千问换任意模型」与「恢复模式全套海外解锁」两条路线，随时可互换",
+            ja: "「SIP 不要 Qwen 橋」と「リカバリ海外フル解除」の 2 ルートを比較（いつでも切替可）",
+            en: "Compare the Zero-SIP Qwen Bridge route vs. the Full Overseas Recovery route (switchable anytime)"
+        )
+        routeGuideButton.isHidden = true
+        routeGuideButton.isEnabled = false
 
         batchAIButton = grid.place(
             LaunchActionButton(L("预览排障文本", ja: "診断テキスト", en: "Preview report"), symbol: "doc.text", primary: true) { [weak self] _ in
@@ -295,8 +345,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func setLanguagePreference(_ preference: AppLanguagePreference) {
-        AppLanguageManager.apply(preference: preference, defaults: defaults)
-        if overlay != nil && !busyOperation {
+        guard !busyOperation else { NSSound.beep(); return }
+        _ = AppLanguageManager.apply(preference: preference, defaults: defaults)
+        if overlay != nil {
             dismissOverlay()
         }
         window?.title = L("Mac外区伴侣 纯净版", ja: "MacOverseas Clean", en: "MacOverseas Clean")
@@ -376,20 +427,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let state, !checking {
             menu.addItem(.separator())
             menu.addItem(MenuClosureItem(L("网络检测…", ja: "回線診断…", en: "Network check…"), key: "k") { [weak self] in self?.showNetworkCheck() })
+            menu.addItem(MenuClosureItem(L("IP 纯净度…", ja: "IP リスク…", en: "IP reputation…")) { [weak self] in self?.showIPReputation() })
             menu.addItem(MenuClosureItem(L("模型下载与 CDN", ja: "モデル配信と CDN", en: "Model downloads and CDN")) { [weak self] in self?.showAppleCDNSpeedupModal() })
+        if state.snapshot.isEligibleForQwenBridgeUI {
+                menu.addItem(MenuClosureItem(L("千问借壳换大模型（免关 SIP · 27.3+）…", ja: "Qwen ブリッジでモデル切替（SIP 不要 · 27.3+）…", en: "Qwen Bridge: Any AI Model (No SIP · 27.3+)…")) { [weak self] in
+                    self?.showQwenBridgeModal()
+                })
+                menu.addItem(MenuClosureItem(L("路线怎么选（免 SIP vs 全套海外）…", ja: "2つのAIルートの選び方…", en: "Compare AI Routes (No SIP vs. Full Overseas)…")) { [weak self] in
+                    self?.showAIRouteGuideModal(originScenario: nil)
+                })
+            }
             menu.addItem(MenuClosureItem(L("查看脱敏体检详情", ja: "匿名化診断レポートを表示", en: "View Redacted Diagnostic Report")) { [weak self] in
                 self?.showDocument(title: L("脱敏体检详情（不含坐标与 IP）", ja: "匿名化診断レポート（座標・実IPなし）", en: "Redacted Report (No Coordinates or IP)"), text: state.sanitizedReport)
             })
-            let proxyScopes = state.relatedProxyScenarios(for: state.pendingScenarios)
-            let ruleScenarios = proxyScopes.isEmpty ? ScenarioID.allCases : proxyScopes
-            let rulesSub = NSMenu(title: L("进阶：手动代理规则", ja: "上級：手動プロキシルール", en: "Advanced: Manual Proxy Rules"))
-            for client in ProxyClientKind.allCases {
-                rulesSub.addItem(MenuClosureItem(client.shortName) { [weak self] in
-                    let body = L("使用说明：", ja: "使い方：", en: "How to use: ") + "\(client.whereToUseHint)\n\n" + ProxyRuleGenerator.generate(client: client, scenarios: ruleScenarios)
-                    self?.showDocument(title: L("手动代理规则 · \(client.shortName)", ja: "手動プロキシルール · \(client.shortName)", en: "Manual Proxy Rules · \(client.shortName)"), text: body)
-                })
-            }
-            menu.addItem(withTitle: L("进阶：手动代理规则", ja: "上級：手動プロキシルール", en: "Advanced: Manual Proxy Rules"), action: nil, keyEquivalent: "").submenu = rulesSub
+            menu.addItem(MenuClosureItem(L("代理规则…", ja: "プロキシルール…", en: "Proxy Rules…")) { [weak self] in
+                self?.showProxyRules()
+            })
 
             if !state.manualConfirmed.isEmpty {
                 menu.addItem(MenuClosureItem(L("重置手动确认项", ja: "手動確認済み項目をリセット", en: "Reset Manual Confirmations")) { [weak self] in
@@ -420,6 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checking = true
         batchAIButton.isEnabled = false
         batchAIButton.setVisible(false)
+        routeGuideButton?.isEnabled = false
         networkButton.isEnabled = false
         networkButton.setLoading(true)
         recoveryButton.isEnabled = false
@@ -480,7 +534,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let badgeTint: NSColor = !snapshot.probes.wasTested ? .secondaryLabelColor
             : (snapshot.probes.pepGcc == "CN" || snapshot.probes.pepGcc == nil ? .systemOrange : .controlAccentColor)
         statusBadge.setLoading(false)
-        statusBadge.update(text: nextState.compactStatusChipText, tint: badgeTint, width: 110...250)
+        let badgeTargetW = statusBadge.update(text: nextState.compactStatusChipText, tint: badgeTint, width: 110...250)
+
+        let showRouteGuide = nextState.shouldOfferAIRouteGuide
+        routeGuideButton.updateAppearance(title: L("路线怎么选？", ja: "ルート比較", en: "Compare Routes"))
+        routeGuideButton.isHidden = !showRouteGuide
+        routeGuideButton.isEnabled = overlay == nil && showRouteGuide
+        if showRouteGuide {
+            let guideTitle = L("路线怎么选？", ja: "ルート比較", en: "Compare Routes")
+            let guideFont = routeGuideButton.font ?? NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+            let textW = ceil((guideTitle as NSString).size(withAttributes: [.font: guideFont]).width)
+            let iconW = routeGuideButton.image?.size.width ?? 14
+            let guideW = min(136, max(84, textW + iconW + 28))
+            let guideX = min(424 - guideW, 28 + badgeTargetW + 8)
+            routeGuideButton.frame = NSRect(x: guideX.rounded(), y: 80, width: guideW.rounded(), height: 20)
+        }
 
         let hasPending = !nextState.pendingScenarios.isEmpty
         batchAIButton.isEnabled = overlay == nil && hasPending
@@ -496,6 +564,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dismissOverlay() {
         guard !busyOperation else { return }
+        ipQuery?.cancel()
+        ipQuery = nil
         let departing = overlay
         overlay = nil
         departing?.dismissAnimated()
@@ -509,10 +579,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         languageButton.isEnabled = true
         moreButton.isEnabled = true
         batchAIButton.isEnabled = !checking && state?.pendingScenarios.isEmpty == false
+        routeGuideButton.isEnabled = !checking && state?.shouldOfferAIRouteGuide == true
         window.makeFirstResponder(nil)
     }
 
     private func presentPopover(width: CGFloat, height: CGFloat, allowDismiss: Bool = true) -> FlippedView {
+        ipQuery?.cancel()
+        ipQuery = nil
         if let previous = overlay {
             window.makeFirstResponder(nil)
             previous.dismissAnimated()
@@ -524,6 +597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         locationButton.isEnabled = false
         recoveryButton.isEnabled = false
         localButton.isEnabled = false
+        routeGuideButton?.isEnabled = false
         networkButton.isEnabled = false
         languageButton.isEnabled = false
         moreButton.isEnabled = false
@@ -587,6 +661,106 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Tile Flows
 
+    func showAIRouteGuideModal(originScenario: ScenarioID? = nil) {
+        guard !checking, !busyOperation else { NSSound.beep(); return }
+        let modalW: CGFloat = 544
+        let modalH: CGFloat = 326
+        let body = presentPopover(width: modalW, height: modalH)
+
+        body.addText(
+            L("两条路线怎么选？", ja: "2つのAIルートの選び方", en: "Choose Your AI Route"),
+            22, 16, 460, 24,
+            size: 17, weight: .bold, alignment: .left
+        )
+        body.addText(
+            L(
+                "国行 macOS 27.3+ 两种方案同一时刻二选一；装完随时可在「安全回退（⌘0）」一键卸载互换，不会锁死。",
+                ja: "中国版 macOS 27.3+ では同時にどちらか一方のみ有効。「安全な復元（⌘0）」でいつでも解除・切替できます。",
+                en: "On China macOS 27.3+, pick one route at a time. You can uninstall and switch anytime via Restore (⌘0)."
+            ),
+            22, 41, 500, 30,
+            size: 11.5, secondary: true, alignment: .left
+        )
+
+        let cardY: CGFloat = 78
+        let cardW: CGFloat = 244
+        let cardH: CGFloat = 230
+        let leftCard = FeedbackCardView(cornerRadius: 14, tone: .accent)
+        let rightCard = FeedbackCardView(cornerRadius: 14, tone: .neutral)
+        body.place(leftCard, 22, cardY, cardW, cardH)
+        body.place(rightCard, 278, cardY, cardW, cardH)
+
+        func addRouteCard(
+            _ card: FeedbackCardView,
+            badgeText: String,
+            badgeTint: NSColor,
+            title: String,
+            bullets: [(text: String, caution: Bool)],
+            buttonTitle: String,
+            buttonSymbol: String,
+            primary: Bool,
+            action: @escaping () -> Void
+        ) {
+            let pill = GlassBadgePill(text: badgeText, tint: badgeTint, fontSize: 10)
+            let pillW = min(cardW - 28, max(96, ceil(pill.fittingSize.width) + 12))
+            card.place(pill, 14, 14, pillW, 20)
+            card.addText(title, 14, 42, cardW - 28, 22, size: 14, weight: .semibold, alignment: .left)
+
+            var by: CGFloat = 70
+            for item in bullets {
+                let lbl = NSTextField(wrappingLabelWithString: item.text)
+                lbl.font = .systemFont(ofSize: 11.5, weight: .regular)
+                lbl.textColor = item.caution ? .secondaryLabelColor : .labelColor
+                lbl.isSelectable = false
+                card.place(lbl, 14, by, cardW - 28, 32)
+                by += 36
+            }
+
+            let btn = LaunchActionButton(buttonTitle, symbol: buttonSymbol, primary: primary) { _ in action() }
+            btn.font = .systemFont(ofSize: 12.5, weight: primary ? .semibold : .medium)
+            card.place(btn, 14, cardH - 46, cardW - 28, 32)
+        }
+
+        addRouteCard(
+            leftCard,
+            badgeText: L("推荐 · 免关 SIP", ja: "推奨 · SIP 不要", en: "Recommended · No SIP"),
+            badgeTint: .systemGreen,
+            title: L("千问换任意模型", ja: "Qwen 橋で任意モデル", en: "Any AI via Qwen Bridge"),
+            bullets: [
+                (L("✓ 不进恢复模式，Mac 照常开 iOS App", ja: "✓ リカバリ不要・iOS アプリも動作", en: "✓ No Recovery Mode; iOS apps stay working"), false),
+                (L("✓ 国行自带 Apple 智能 + Siri 换任意模型", ja: "✓ Apple Intelligence + 任意の LLM へ接続", en: "✓ Built-in CN AI + Claude / GPT / DeepSeek"), false),
+                (L("△ 不含海外原生 ChatGPT / News / 国际地图", ja: "△ 海外純正 ChatGPT / News / 地図は対象外", en: "△ Excludes native ChatGPT, News & Global Maps"), true),
+            ],
+            buttonTitle: L("选免 SIP 路线", ja: "SIP 不要ルートを選ぶ", en: "Use No-SIP Route"),
+            buttonSymbol: "bolt.shield.fill",
+            primary: true
+        ) { [weak self] in
+            guard let self else { return }
+            self.defaults.set(true, forKey: self.seenAIRouteGuideKey)
+            self.showQwenBridgeModal()
+        }
+
+        let overseasTarget = originScenario ?? .appleIntelligence
+        addRouteCard(
+            rightCard,
+            badgeText: L("进阶 · 需恢复模式", ja: "上級 · リカバリ必要", en: "Advanced · Recovery"),
+            badgeTint: .systemOrange,
+            title: L("全套海外解锁", ja: "海外フル解除", en: "Full Overseas Unlock"),
+            bullets: [
+                (L("✓ 解锁海外 Apple 智能 + 原生 ChatGPT", ja: "✓ 海外 Apple Intelligence + 純正 ChatGPT", en: "✓ Global Apple Intelligence + native ChatGPT"), false),
+                (L("✓ 同步畅用 Apple News、国际版 3D 地图", ja: "✓ Apple News・海外 3D マップも利用可", en: "✓ Includes Apple News & Global 3D Maps"), false),
+                (L("△ 需恢复模式放行 kext（暂不可开 iOS App）", ja: "△ kext 許可が必要（iOS アプリ一時停止）", en: "△ Needs kext unlock (pauses iOS apps on Mac)"), true),
+            ],
+            buttonTitle: L("选全套海外路线", ja: "海外フル解除を選ぶ", en: "Use Overseas Route"),
+            buttonSymbol: "globe",
+            primary: false
+        ) { [weak self] in
+            guard let self else { return }
+            self.defaults.set(true, forKey: self.seenAIRouteGuideKey)
+            self.openTile(overseasTarget, bypassRouteGuide: true)
+        }
+    }
+
     private func openRecoveryCard() {
         guard !checking, !busyOperation, let state else { NSSound.beep(); return }
         showRecoveryCard(state.snapshot)
@@ -600,8 +774,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openQwenBridgeTile()
     }
 
-    private func openQwenBridgeTile() {
+    private func openQwenBridgeTile(bypassRouteGuide: Bool = false) {
         guard !checking, !busyOperation, let state else { NSSound.beep(); return }
+        if !bypassRouteGuide && state.shouldOfferAIRouteGuide && !defaults.bool(forKey: seenAIRouteGuideKey) {
+            showAIRouteGuideModal(originScenario: nil)
+            return
+        }
         switch state.status(forTile: .qwenBridge) {
         case .bridgeRunning, .bridgeNeedsUpgrade, .bridgeNeedsQwen, .bridgeStopped, .bridgeReady:
             showQwenBridgeModal()
@@ -634,9 +812,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openTile(_ scenario: ScenarioID) {
+    private func openTile(_ scenario: ScenarioID, bypassRouteGuide: Bool = false, bypassBridgeCovered: Bool = false) {
         guard !checking, !busyOperation, let state else { NSSound.beep(); return }
-        switch state.status(for: scenario) {
+        if !bypassRouteGuide
+            && (scenario == .appleIntelligence || scenario == .chatgptExtension)
+            && state.shouldOfferAIRouteGuide
+            && !defaults.bool(forKey: seenAIRouteGuideKey) {
+            showAIRouteGuideModal(originScenario: scenario)
+            return
+        }
+        let tileStatus = state.status(for: scenario)
+        if tileStatus == .bridgeCovered && !bypassBridgeCovered {
+            let siriTarget = state.availableLaunchTarget(for: .appleIntelligence)
+            showNotice(
+                title: L("Apple 智能 · 桥接无需解锁", ja: "Apple Intelligence · 解除不要", en: "Apple Intelligence · Not Needed"),
+                details: L(
+                    "当前正在使用免关 SIP 千问桥接（国行 27.3+ 原生自带 Apple 智能），无需改区码或进恢复模式。\n\n仅当你想改走全套海外解锁时，再点下方切换（建议先在「安全回退」停用桥接）。",
+                    ja: "現在 SIP 不要の Qwen ブリッジで任意モデルを利用中のため、地域コード解除やリカバリ設定は不要です（中国版 27.3+ は標準で Apple Intelligence 対応）。\n\n海外フル解除へ切替えたい場合のみ下から続行してください。",
+                    en: "You're already on Zero-SIP Qwen Bridge (macOS 27.3+ China includes native Apple Intelligence), so no region unlock or Recovery Mode is needed.\n\nOnly continue below if you want to switch to the full overseas unlock."
+                ),
+                glyph: "checkmark.shield.fill",
+                tint: .systemGreen,
+                primaryTitle: siriTarget?.buttonTitle,
+                primaryAction: siriTarget.map { target in { [weak self] in self?.launchAvailableTarget(target) } },
+                secondaryTitle: L("仍要切海外版", ja: "海外版へ切替", en: "Switch to Overseas"),
+                secondaryAction: { [weak self] in self?.openTile(scenario, bypassRouteGuide: true, bypassBridgeCovered: true) }
+            )
+            return
+        }
+        switch tileStatus {
         case .checking:
             return
         case .needsNetwork:
@@ -655,6 +859,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openQwenBridgeTile()
             return
         case .available:
+            let launchTarget = state.availableLaunchTarget(for: scenario)
+            let launchAction: (() -> Void)? = launchTarget.map { target in
+                { [weak self] in self?.launchAvailableTarget(target) }
+            }
             if scenario == .appleIntelligence && state.shouldShowAppleCDNNotice {
                 let cdn = state.snapshot.probes.appleCDN
                 let spd = state.snapshot.appleCDNSpeedup
@@ -687,6 +895,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     details: state.availableNote(for: scenario) + extraNote,
                     glyph: "checkmark.circle.fill",
                     tint: .systemGreen,
+                    primaryTitle: launchTarget?.buttonTitle,
+                    primaryAction: launchAction,
                     secondaryTitle: secondaryLabel,
                     secondaryAction: { [weak self] in self?.showAppleCDNSpeedupModal() }
                 )
@@ -702,7 +912,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     details: state.availableNote(for: scenario) + qbNote,
                     glyph: "checkmark.circle.fill",
                     tint: .systemGreen,
-                    secondaryTitle: L("管理千问桥接（免关 SIP）", ja: "Qwen ブリッジを管理", en: "Manage Qwen Bridge"),
+                    primaryTitle: launchTarget?.buttonTitle,
+                    primaryAction: launchAction,
+                    secondaryTitle: L("管理千问桥接", ja: "Qwen 橋を管理", en: "Manage Bridge"),
                     secondaryAction: { [weak self] in self?.showQwenBridgeModal() }
                 )
                 return
@@ -712,6 +924,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 details: state.availableNote(for: scenario),
                 glyph: "checkmark.circle.fill",
                 tint: .systemGreen,
+                primaryTitle: launchTarget?.buttonTitle,
+                primaryAction: launchAction,
                 secondaryTitle: L("预览排障文本", ja: "診断テキスト", en: "Preview report"),
                 secondaryAction: { [weak self] in self?.copyTroubleshootingFallback(for: scenario) }
             )
@@ -724,7 +938,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         case .recovery:
             showRecoveryCard(state.snapshot)
-        case .remaining, .confirm:
+        case .remaining, .overseasRemaining, .confirm, .bridgeCovered:
             let todo = state.remainingSteps(for: scenario)
             guard let first = todo.first else { return }
             if scenario == .chatgptExtension
@@ -759,25 +973,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     qbTitle = L("免 SIP 换大模型", ja: "SIP 不要モデル切替", en: "Any AI (No SIP)")
                     qbSymbol = "bolt.shield.fill"
                 }
+                let needsRecoveryBrake = (action.destination == .builtInRecoveryGuide && !qb.installed)
+                let summaryText = needsRecoveryBrake
+                    ? L(
+                        "仅用免 SIP 桥接换 Siri 模型无需点此项，选左侧即可；仅解锁海外版需进恢复模式。",
+                        ja: "Siri モデル切替（ブリッジ）だけなら左を選択（本項目不要）。海外版フル解除のみリカバリ必要。",
+                        en: "Skip this for Zero-SIP Siri Bridge—pick left instead. Recovery Mode is only for full overseas unlock."
+                    )
+                    : action.summary
 
                 let body = presentPopover(width: 520, height: showCDNFooter ? 270 : 236)
                 body.place(NSImageView(image: scenario.launchIcon), 18, 16, 54, 54).imageScaling = .scaleProportionallyUpOrDown
                 body.addText(L("\(scenario.tileCaption) · 差 \(todo.count) 步", ja: "\(scenario.tileCaption) · 残り \(todo.count) 件", en: "\(scenario.tileCaption) · \(todo.count) Left"), 82, 16, 388, 24, size: 17, weight: .semibold, alignment: .left)
-                body.addText(action.summary + " " + progressText, 82, 42, 416, 48, size: 12.5, secondary: true, alignment: .left)
+                body.addText(summaryText + " " + progressText, 82, 42, 416, 48, size: 12.5, secondary: true, alignment: .left)
 
                 let qbTile = makeChoiceTile(qbTitle, symbol: qbSymbol, primary: true, symbolTint: nil) { [weak self] _ in
                     self?.showQwenBridgeModal()
                 }
                 qbTile.toolTip = L(
-                    "macOS 27.3+ 专有：免关 SIP、免 Surge，将国行千问无感桥接为 GPT / Claude / Gemini 等任意大模型",
+                    "macOS 27.3+ 及以上版本可通过千问桥接使用其他模型，无需更改 SIP",
                     ja: "macOS 27.3+ 専用：SIP・Surge 不要で Qwen 枠を GPT / Claude / Gemini へ切替",
                     en: "macOS 27.3+ only: Bridge China Qwen to GPT, Claude, Gemini, or any model without disabling SIP or using Surge"
                 )
                 let aiTile = makeChoiceTile(L("预览排障文本", ja: "診断テキスト", en: "Preview report"), symbol: "doc.text", primary: false) { [weak self] _ in
                     self?.handoffToAI(scenario)
                 }
-                let ownLabel = first.isManualCheckable ? L("确认设置", ja: "設定を確認", en: "Confirm setup") : L("开始设置", ja: "設定を始める", en: "Start setup")
-                let ownTile = makeChoiceTile(ownLabel, symbol: "wand.and.stars", primary: false) { [weak self] _ in
+                let ownLabel: String
+                if first.isManualCheckable && todo.count == 1 {
+                    ownLabel = L("确认设置", ja: "設定を確認", en: "Confirm settings")
+                } else if needsRecoveryBrake {
+                    ownLabel = L("进恢复模式解锁", ja: "リカバリで解除", en: "Recovery Unlock")
+                } else {
+                    ownLabel = L("开始设置", ja: "設定を開始", en: "Start setup")
+                }
+                let ownTile = makeChoiceTile(ownLabel, symbol: needsRecoveryBrake ? "exclamationmark.shield" : "wand.and.stars", primary: false) { [weak self] _ in
                     self?.openManualStep(scenario)
                 }
 
@@ -859,7 +1088,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openManualStep(_ scenario: ScenarioID) {
         guard let state else { return }
         switch state.status(for: scenario) {
-        case .remaining, .confirm: break
+        case .remaining, .overseasRemaining, .bridgeCovered, .confirm: break
         default: openTile(scenario); return
         }
         guard let step = state.remainingSteps(for: scenario).first else {
@@ -954,7 +1183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Built-In CH/A Recovery Guide & One-Click RegionSpoof Flow
 
     private func showRecoveryModeGuideModal(for scenario: ScenarioID) {
-        let body = presentPopover(width: 486, height: 304)
+        let offerBridgeEscape = (state?.snapshot.isEligibleForQwenBridgeUI == true && state?.snapshot.qwenBridge.installed != true)
+        let body = presentPopover(width: 486, height: offerBridgeEscape ? 344 : 304)
         body.addText(L("国行解锁前 · 恢复模式 3 步（仅需做 1 次）", ja: "中国本土版解除前 · リカバリモード 3 ステップ（初回のみ）", en: "Before CH/A Unlock · Recovery Mode (3 Steps)"), 34, 16, 418, 24, size: 15.5, weight: .semibold)
         let steps = L(
             """
@@ -986,25 +1216,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             22, 190, 442, 32, size: 11.5, secondary: true, alignment: .left
         )
 
+        var actionY: CGFloat = 232
+        if offerBridgeEscape {
+            let bridgeBtn = LaunchActionButton(
+                L("只想给 Siri 换模型？无需关 SIP，点此改用免 SIP 桥接", ja: "Siri モデル切替だけ？リカバリ不要の SIP 不要ブリッジへ", en: "Just want Any AI for Siri? Skip Recovery → No-SIP Bridge"),
+                symbol: "bolt.shield.fill",
+                symbolTint: .systemGreen
+            ) { [weak self] _ in
+                self?.showQwenBridgeModal()
+            }
+            bridgeBtn.font = .systemFont(ofSize: 12, weight: .semibold)
+            body.place(bridgeBtn, 24, 228, 438, 30)
+            actionY = 266
+        }
+
         body.place(
             LaunchActionButton(L("复制恢复模式命令", ja: "リカバリ用コマンドをコピー", en: "Copy Recovery Command"), symbol: "doc.on.doc", primary: true) { [weak self] sender in
                 if self?.copyToPasteboard("csrutil enable --without kext") == true {
                     sender.title = L("已复制命令", ja: "コピー済み", en: "Command Copied")
                 }
             },
-            24, 232, 212, 34
+            24, actionY, 212, 34
         )
         body.place(
             LaunchActionButton(L("我已重启，重新检测", ja: "再起動済み・再診断", en: "Restarted, Recheck"), symbol: "arrow.clockwise") { [weak self] _ in
                 self?.refreshAll(resume: scenario)
             },
-            250, 232, 212, 34
+            250, actionY, 212, 34
         )
         body.place(
-            LaunchActionButton(L("已放行 SIP？直接尝试一键安装", ja: "SIP 許可済み？そのまま導入を試す", en: "SIP Already Set? Install Now"), symbol: "bolt.shield") { [weak self] _ in
+            LaunchActionButton(L("已完成上述 2 步？直接一键安装", ja: "手順 1・2 完了済み？直接導入する", en: "Steps 1–2 Done? Install Now"), symbol: "bolt.shield") { [weak self] _ in
                 self?.confirmAndRunRegionSpoof(.install, for: scenario)
             },
-            108, 270, 270, 24
+            108, actionY + 38, 270, 24
         )
     }
 
@@ -1115,115 +1359,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busyOperation = false
-                switch outcome {
-                case .cancelled:
-                    self.dismissOverlay()
-                case .succeeded(let summary, let log):
-                    let detailText = wasChinaTrack
-                        ? summary + L(" 如系统设置仍显示千问（27.3+），重启 1 次 Mac 后重进设置即可自动重置为 ChatGPT。", ja: " macOS 27.3 以降で設定に Qwen が残る場合は、Mac を 1 回再起動して設定を開き直すと ChatGPT へ切り替わります。", en: " If System Settings still shows Qwen (macOS 27.3+), restart your Mac once and reopen Settings to reset it to ChatGPT.")
-                        : summary
-                    self.showNotice(
-                        title: L("已完成！", ja: "完了しました！", en: "All Done!"),
-                        details: detailText,
-                        glyph: "checkmark.circle.fill",
-                        tint: .systemGreen,
-                        primaryTitle: L("刷新启动台", ja: "ホームを再診断", en: "Refresh Launchpad"),
-                        primaryAction: { [weak self] in self?.refreshAll() },
-                        secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
-                        secondaryAction: { [weak self] in self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log) }
-                    )
-                case .needsPrivacyApproval(_, let log):
-                    self.showNotice(
-                        title: L("请去系统设置批准系统扩展", ja: "システム設定で拡張機能を許可", en: "Approve System Extension"),
-                        details: Self.privacyApprovalNoticeDetails(),
-                        glyph: "hand.raised.fill",
-                        tint: .systemOrange,
-                        primaryTitle: L("打开隐私与安全性", ja: "プライバシー設定を開く", en: "Open Privacy Settings"),
-                        primaryAction: { [weak self] in
-                            self?.recheckOnReturn = scenario
-                            self?.openExternalURL("x-apple.systempreferences:com.apple.preference.security?General")
-                        },
-                        secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
-                        secondaryAction: { [weak self] in self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log) }
-                    )
-                case .needsRecoveryMode(_, _):
-                    self.showRecoveryModeGuideModal(for: scenario ?? .appleIntelligence)
-                case .needsReboot(let summary, let log):
-                    self.showNotice(
-                        title: L("已就绪，请重启 Mac", ja: "準備完了・Mac を再起動", en: "Ready — Restart Your Mac"),
-                        details: summary,
-                        glyph: "restart.circle.fill",
-                        tint: .systemGreen,
-                        primaryTitle: L("知道了", ja: "了解", en: "Got It"),
-                        primaryAction: { [weak self] in self?.refreshAll() },
-                        secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
-                        secondaryAction: { [weak self] in self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log) }
-                    )
-                case .needsEligibilityUnlock(let summary, let lockedFiles, let hasSystemImmutable, let log):
-                    let unlockCmd = EligibilityUnlockCommandBuilder.shellCommand(
-                        for: lockedFiles,
-                        includeSystemFlag: hasSystemImmutable
-                    )
-                    if !hasSystemImmutable && command != .unlockAndRefresh {
-                        self.showNotice(
-                            title: L("检测到旧方案资格文件锁（uchg）", ja: "旧方式の資格ファイルロック（uchg）を検出", en: "Eligibility File Locked (uchg)"),
-                            details: summary,
-                            glyph: "lock.open.fill",
-                            tint: .systemOrange,
-                            primaryTitle: L("一键解锁并刷新资格", ja: "ロック解除して更新", en: "Unlock & Refresh"),
-                            primaryAction: { [weak self] in
-                                self?.executeRegionSpoof(.unlockAndRefresh, for: scenario)
-                            },
-                            secondaryTitle: L("复制解锁命令", ja: "解除コマンドをコピー", en: "Copy Unlock Cmd"),
-                            secondaryAction: { [weak self] in
-                                _ = self?.copyToPasteboard(unlockCmd)
-                                self?.showNotice(
-                                    title: L("已复制解锁命令", ja: "解除コマンドをコピーしました", en: "Unlock Command Copied"),
-                                    details: Self.copiedEligibilityUnlockDetails(for: unlockCmd, lockedCount: lockedFiles.count),
-                                    glyph: "terminal.fill",
-                                    tint: .controlAccentColor,
-                                    primaryTitle: L("知道了", ja: "了解", en: "Got It"),
-                                    secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
-                                    secondaryAction: { [weak self] in self?.showDocument(title: L("错误日志", ja: "エラーログ", en: "Error Log"), text: log) }
-                                )
-                            }
-                        )
-                    } else {
-                        self.showNotice(
-                            title: hasSystemImmutable
-                                ? L("资格文件带有系统锁（schg）", ja: "資格ファイルにシステムロック（schg）あり", en: "System Lock Detected (schg)")
-                                : L("资格文件仍处于锁定状态", ja: "資格ファイルがロックされたままです", en: "Eligibility File Still Locked"),
-                            details: summary,
-                            glyph: "lock.shield.fill",
-                            tint: .systemRed,
-                            primaryTitle: L("复制解锁命令", ja: "解除コマンドをコピー", en: "Copy Unlock Cmd"),
-                            primaryAction: { [weak self] in
-                                _ = self?.copyToPasteboard(unlockCmd)
-                                self?.showNotice(
-                                    title: L("已复制解锁命令", ja: "解除コマンドをコピーしました", en: "Unlock Command Copied"),
-                                    details: Self.copiedEligibilityUnlockDetails(for: unlockCmd, lockedCount: lockedFiles.count),
-                                    glyph: "terminal.fill",
-                                    tint: .controlAccentColor,
-                                    primaryTitle: L("知道了", ja: "了解", en: "Got It")
-                                )
-                            },
+                self.presentRegionSpoofOutcome(outcome, command: command, for: scenario, wasChinaTrack: wasChinaTrack)
+            }
+        }
+    }
+
+    func presentRegionSpoofOutcome(
+        _ outcome: RegionSpoofOutcome,
+        command: RegionSpoofCommand,
+        for scenario: ScenarioID?,
+        wasChinaTrack: Bool
+    ) {
+        switch outcome {
+        case .cancelled:
+            dismissOverlay()
+        case .succeeded(let summary, let log):
+            let detailText = wasChinaTrack
+                ? summary + L(" 如系统设置仍显示千问（27.3+），重启 1 次 Mac 后重进设置即可自动重置为 ChatGPT。", ja: " macOS 27.3 以降で設定に Qwen が残る場合は、Mac を 1 回再起動して設定を開き直すと ChatGPT へ切り替わります。", en: " If System Settings still shows Qwen (macOS 27.3+), restart your Mac once and reopen Settings to reset it to ChatGPT.")
+                : summary
+            showNotice(
+                title: L("已完成！", ja: "完了しました！", en: "All Done!"),
+                details: detailText,
+                glyph: "checkmark.circle.fill",
+                tint: .systemGreen,
+                primaryTitle: L("刷新启动台", ja: "ホームを再診断", en: "Refresh Launchpad"),
+                primaryAction: { [weak self] in self?.refreshAll() },
+                secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
+                secondaryAction: { [weak self] in self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log) }
+            )
+        case .needsPrivacyApproval(_, let log):
+            showNotice(
+                title: L("请去系统设置批准系统扩展", ja: "システム設定で拡張機能を許可", en: "Approve System Extension"),
+                details: Self.privacyApprovalNoticeDetails(),
+                glyph: "hand.raised.fill",
+                tint: .systemOrange,
+                primaryTitle: L("打开隐私与安全性", ja: "プライバシー設定を開く", en: "Open Privacy Settings"),
+                primaryAction: { [weak self] in
+                    self?.recheckOnReturn = scenario
+                    self?.openExternalURL("x-apple.systempreferences:com.apple.preference.security?General")
+                },
+                secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
+                secondaryAction: { [weak self] in self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log) }
+            )
+        case .needsRecoveryMode(let summary, let log):
+            showNotice(
+                title: L("恢复模式设置尚未就绪", ja: "リカバリ設定が未完了です", en: "Recovery Setup Incomplete"),
+                details: summary,
+                glyph: "exclamationmark.shield.fill",
+                tint: .systemOrange,
+                primaryTitle: L("查看恢复模式 3 步", ja: "リカバリ手順を見る", en: "View 3-Step Guide"),
+                primaryAction: { [weak self] in
+                    self?.showRecoveryModeGuideModal(for: scenario ?? .appleIntelligence)
+                },
+                secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
+                secondaryAction: { [weak self] in
+                    self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log)
+                }
+            )
+        case .needsReboot(let summary, let log):
+            showNotice(
+                title: L("已就绪，请重启 Mac", ja: "準備完了・Mac を再起動", en: "Ready — Restart Your Mac"),
+                details: summary,
+                glyph: "restart.circle.fill",
+                tint: .systemGreen,
+                primaryTitle: L("知道了", ja: "了解", en: "Got It"),
+                primaryAction: { [weak self] in self?.refreshAll() },
+                secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
+                secondaryAction: { [weak self] in self?.showDocument(title: L("执行日志", ja: "実行ログ", en: "Execution Log"), text: log) }
+            )
+        case .needsEligibilityUnlock(let summary, let lockedFiles, let hasSystemImmutable, let log):
+            let unlockCmd = EligibilityUnlockCommandBuilder.shellCommand(
+                for: lockedFiles,
+                includeSystemFlag: hasSystemImmutable
+            )
+            if !hasSystemImmutable && command != .unlockAndRefresh {
+                showNotice(
+                    title: L("检测到旧方案资格文件锁（uchg）", ja: "旧方式の資格ファイルロック（uchg）を検出", en: "Eligibility File Locked (uchg)"),
+                    details: summary,
+                    glyph: "lock.open.fill",
+                    tint: .systemOrange,
+                    primaryTitle: L("一键解锁并刷新资格", ja: "ロック解除して更新", en: "Unlock & Refresh"),
+                    primaryAction: { [weak self] in
+                        self?.executeRegionSpoof(.unlockAndRefresh, for: scenario)
+                    },
+                    secondaryTitle: L("复制解锁命令", ja: "解除コマンドをコピー", en: "Copy Unlock Cmd"),
+                    secondaryAction: { [weak self] in
+                        _ = self?.copyToPasteboard(unlockCmd)
+                        self?.showNotice(
+                            title: L("已复制解锁命令", ja: "解除コマンドをコピーしました", en: "Unlock Command Copied"),
+                            details: Self.copiedEligibilityUnlockDetails(for: unlockCmd, lockedCount: lockedFiles.count),
+                            glyph: "terminal.fill",
+                            tint: .controlAccentColor,
+                            primaryTitle: L("知道了", ja: "了解", en: "Got It"),
                             secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
                             secondaryAction: { [weak self] in self?.showDocument(title: L("错误日志", ja: "エラーログ", en: "Error Log"), text: log) }
                         )
                     }
-                case .failed(let message, let log):
-                    self.showNotice(
-                        title: L("未能完成", ja: "完了できませんでした", en: "Action Failed"),
-                        details: message,
-                        glyph: "exclamationmark.triangle.fill",
-                        tint: .systemRed,
-                        primaryTitle: L("查看完整日志", ja: "詳細ログを表示", en: "View Full Log"),
-                        primaryAction: { [weak self] in self?.showDocument(title: L("错误日志", ja: "エラーログ", en: "Error Log"), text: log) },
-                        secondaryTitle: L("关闭", ja: "閉じる", en: "Close"),
-                        secondaryAction: { [weak self] in self?.dismissOverlay() }
-                    )
-                }
+                )
+            } else {
+                showNotice(
+                    title: hasSystemImmutable
+                        ? L("资格文件带有系统锁（schg）", ja: "資格ファイルにシステムロック（schg）あり", en: "System Lock Detected (schg)")
+                        : L("资格文件仍处于锁定状态", ja: "資格ファイルがロックされたままです", en: "Eligibility File Still Locked"),
+                    details: summary,
+                    glyph: "lock.shield.fill",
+                    tint: .systemRed,
+                    primaryTitle: L("复制解锁命令", ja: "解除コマンドをコピー", en: "Copy Unlock Cmd"),
+                    primaryAction: { [weak self] in
+                        _ = self?.copyToPasteboard(unlockCmd)
+                        self?.showNotice(
+                            title: L("已复制解锁命令", ja: "解除コマンドをコピーしました", en: "Unlock Command Copied"),
+                            details: Self.copiedEligibilityUnlockDetails(for: unlockCmd, lockedCount: lockedFiles.count),
+                            glyph: "terminal.fill",
+                            tint: .controlAccentColor,
+                            primaryTitle: L("知道了", ja: "了解", en: "Got It")
+                        )
+                    },
+                    secondaryTitle: L("查看日志", ja: "ログを表示", en: "View Log"),
+                    secondaryAction: { [weak self] in self?.showDocument(title: L("错误日志", ja: "エラーログ", en: "Error Log"), text: log) }
+                )
             }
+        case .failed(let message, let log):
+            showNotice(
+                title: L("未能完成", ja: "完了できませんでした", en: "Action Failed"),
+                details: message,
+                glyph: "exclamationmark.triangle.fill",
+                tint: .systemRed,
+                primaryTitle: L("查看完整日志", ja: "詳細ログを表示", en: "View Full Log"),
+                primaryAction: { [weak self] in self?.showDocument(title: L("错误日志", ja: "エラーログ", en: "Error Log"), text: log) },
+                secondaryTitle: L("关闭", ja: "閉じる", en: "Close"),
+                secondaryAction: { [weak self] in self?.dismissOverlay() }
+            )
         }
     }
 
@@ -1571,7 +1837,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let initialBaseURL = (currentProvider == .custom)
             ? status.baseURL
             : currentProvider.defaultBaseURL
-        let baseURLField = NSTextField(string: initialBaseURL)
+        let baseURLField = EndpointField(string: initialBaseURL)
         baseURLField.controlSize = .small
         baseURLField.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
         body.place(baseURLField, 78, 97, currentProvider == .custom ? 460 : 362, 23)
@@ -1675,7 +1941,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         imageKeyField.font = apiKeyField.font
         imageKeyField.controlSize = .small
         body.place(imageKeyField, 22, 251, 196, 24)
+        // Changing a custom URL must not submit the previous endpoint's secrets.
+        var endpointRevision = 0
+        baseURLField.onEdit = { [weak apiKeyField, weak imageKeyField, weak testLabel] in
+            endpointRevision += 1
+            apiKeyField?.stringValue = ""
+            imageKeyField?.stringValue = ""
+            testLabel?.stringValue = L("地址变更后请重新填写密钥。", ja: "接続先の変更後はキーを再入力してください。", en: "Re-enter the key after changing the URL.")
+        }
         func updateImageKeyField() {
+            endpointRevision += 1
             let mode = imageModes[max(0, imageModePopup.indexOfSelectedItem)]
             testLabel.textColor = .secondaryLabelColor
             let provider = providers[max(0, providerPopup.indexOfSelectedItem)]
@@ -1816,6 +2091,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
 
+            let requestedRevision = endpointRevision
             fetchModelsBtn.isEnabled = false
             testLabel.textColor = .secondaryLabelColor
             testLabel.stringValue = L("正在获取接口可用模型…", ja: "利用可能なモデル一覧を自動取得中…", en: "Fetching available models from endpoint…")
@@ -1825,6 +2101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     guard body != nil else { return }
                     fetchModelsBtn.isEnabled = true
+                    guard requestedRevision == endpointRevision else { return }
                     if res.ok {
                         if !res.chatModels.isEmpty {
                             setComboItems(modelCombo, items: res.chatModels)
@@ -1915,6 +2192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let runTest: (NSButton) -> Void = { [weak body] sender in
             guard let cfg = collectConfig() else { return }
             let origTitle = sender.title
+            let requestedRevision = endpointRevision
             if cfg.keepExistingAPIKey && cfg.apiKey.isEmpty {
                 guard status.isHealthy else {
                     testLabel.textColor = .systemOrange
@@ -1931,6 +2209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         guard body != nil else { return }
                         sender.isEnabled = true
                         sender.title = origTitle
+                        guard requestedRevision == endpointRevision else { return }
                         testLabel.textColor = res.ok ? .systemGreen : .systemRed
                         testLabel.stringValue = (res.ok ? "✓ " : "✗ ") + res.summary
                     }
@@ -1947,6 +2226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard body != nil else { return }
                     sender.isEnabled = true
                     sender.title = origTitle
+                    guard requestedRevision == endpointRevision else { return }
                     testLabel.textColor = res.ok ? .systemGreen : .systemRed
                     testLabel.stringValue = (res.ok ? "✓ " : "✗ ") + res.summary
                 }
@@ -2114,7 +2394,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         case .failed(let err):
-            showNotice(title: L("千问桥接操作失败", ja: "Qwen ブリッジ操作に失敗", en: "Qwen Bridge Failed"), details: err, glyph: "exclamationmark.triangle.fill", tint: .systemRed)
+            showNotice(
+                title: L("千问桥接操作失败", ja: "Qwen ブリッジ操作に失敗", en: "Qwen Bridge Failed"),
+                details: err,
+                glyph: "exclamationmark.triangle.fill",
+                tint: .systemRed,
+                primaryTitle: L("刷新状态", ja: "状態を再診断", en: "Refresh Status"),
+                primaryAction: { [weak self] in self?.refreshAll() }
+            )
         }
     }
 
@@ -2243,7 +2530,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             body.place(
                 LaunchActionButton(L("预览代理配置建议", ja: "プロキシ設定のヒント", en: "Review proxy settings"), symbol: "sparkles") { [weak self] _ in
-                    self?.handoffProxyToAI(for: .appleIntelligence)
+                    let clientNote = state.snapshot.detectedProxyAppName.map {
+                        L("（当前检测到的代理工具：\($0)）", ja: "（検出済みプロキシ：\($0)）", en: " (Detected proxy client: \($0))")
+                    } ?? ""
+                    let prompt = L(
+                        "只检查下方 Apple CDN 直连规则\(clientNote)。先展示差异，经我确认并备份后再修改，保留其他分流和进程规则。",
+                        ja: "下記の Apple CDN 直結ルールのみ確認してください\(clientNote)。差分を示し、承認とバックアップ後に変更し、他の振り分けとプロセスルールは維持してください。",
+                        en: "Check only the Apple CDN direct rule below\(clientNote). Show the diff, get my approval and back up before editing, and preserve all other routing and process rules."
+                    ) + "\n\n" + state.appleCDNDirectRuleSnippet
+                    self?.showDocument(title: L("模型下载直连建议", ja: "モデル配信の直結設定", en: "Model download rule"), text: prompt)
                 },
                 240, 204, btnW, 34
             )
@@ -2319,10 +2614,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func showDocument(title: String, text: String) {
-        let body = presentPopover(width: 520, height: 306)
-        body.addText(title, 48, 14, 424, 24, size: 15.5, weight: .semibold)
-        let scroll = body.place(NSScrollView(), 16, 48, 488, 198)
+    func showProxyRules() {
+        guard let state else { return }
+        let body = presentPopover(width: 568, height: 344)
+        body.addText(L("代理规则", ja: "プロキシルール", en: "Proxy Rules"), 18, 14, 196, 24, size: 15.5, weight: .semibold, alignment: .left)
+        let summary = body.addText("", 220, 17, 294, 20, size: 12, secondary: true, alignment: .right)
+
+        let pending = state.pendingProxyScenarios
+        let features = ScenarioID.launchpadTiles.filter(\.needsProxyRules)
+        var scopes: [[ScenarioID]] = []
+        let scope = body.place(ClosurePopUpButton(frame: .zero, pullsDown: false), 16, 45, 262, 26)
+        scope.setAccessibilityLabel(L("功能", ja: "機能", en: "Feature"))
+        if !pending.isEmpty {
+            scopes.append(pending)
+            scope.addItem(withTitle: L("当前代理待办", ja: "未完了のプロキシ設定", en: "Pending Proxy Steps"))
+        }
+        scopes.append(contentsOf: features.map { [$0] })
+        scope.addItems(withTitles: features.map(\.tileCaption))
+        scopes.append(features)
+        scope.addItem(withTitle: L("全部规则", ja: "すべてのルール", en: "All Rules"))
+        let defaultScopeIndex: Int = {
+            if !pending.isEmpty { return 0 }
+            if !state.snapshot.isAppleSilicon,
+               let firstIntelIdx = features.firstIndex(where: { $0 != .appleIntelligence && $0 != .chatgptExtension }) {
+                return firstIntelIdx
+            }
+            return 0
+        }()
+        scope.selectItem(at: defaultScopeIndex)
+
+        let clients = ProxyClientKind.allCases
+        let format = body.place(ClosurePopUpButton(frame: .zero, pullsDown: false), 288, 45, 264, 26)
+        format.setAccessibilityLabel(L("客户端格式", ja: "クライアント形式", en: "Client Format"))
+        format.addItems(withTitles: clients.map(\.shortName))
+        format.selectItem(at: clients.firstIndex(of: state.snapshot.detectedProxyClient ?? .clashYAML) ?? 0)
+
+        let scroll = body.place(NSScrollView(), 16, 81, 536, 203)
+        let code = makeDocumentTextView(in: scroll)
+        let hint = body.addText(
+            L("请把 PROXY 换成你的海外策略组名，保留 DIRECT。", ja: "PROXY は実際の海外グループ名に変更し、DIRECT は維持。", en: "Replace PROXY with your group name; keep DIRECT."),
+            18, 305, 368, 20, size: 12, secondary: true, alignment: .left
+        )
+        let copyTitle = L("仅复制规则", ja: "ルールのみコピー", en: "Copy Rules Only")
+        let copy = body.place(LaunchActionButton(copyTitle, symbol: "doc.on.doc", primary: true) { [weak self] sender in
+            guard !code.string.isEmpty, self?.copyToPasteboard(code.string) == true else { return }
+            sender.title = L("已复制", ja: "コピー済み", en: "Copied")
+        }, 396, 296, 156, 34)
+
+        let update: (Int) -> Void = { [weak scope, weak format] _ in
+            guard let scope, let format else { return }
+            let clientIdx = format.indexOfSelectedItem
+            let scopeIdx = scope.indexOfSelectedItem
+            guard clients.indices.contains(clientIdx), scopes.indices.contains(scopeIdx) else { return }
+            let client = clients[clientIdx]
+            let selected = scopes[scopeIdx]
+            let preview = ProxyRuleGenerator.preview(client: client, scenarios: selected)
+            let isEmpty = preview.text.isEmpty
+            code.string = preview.text
+            code.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            scroll.isHidden = isEmpty
+            hint.isHidden = isEmpty
+            format.toolTip = client.whereToUseHint
+            scope.toolTip = selected.map(\.tileCaption).joined(separator: " · ")
+            if isEmpty {
+                summary.stringValue = ""
+            } else if preview.processCount > 0 {
+                summary.stringValue = L(
+                    "\(preview.domainCount) 条规则 · \(preview.processCount) 条进程",
+                    ja: "ルール \(preview.domainCount) 件 · プロセス \(preview.processCount) 件",
+                    en: "\(preview.domainCount) rules · \(preview.processCount) processes"
+                )
+            } else {
+                summary.stringValue = L(
+                    "\(preview.domainCount) 条规则",
+                    ja: "ルール \(preview.domainCount) 件",
+                    en: "\(preview.domainCount) rules"
+                )
+            }
+            copy.isEnabled = !isEmpty
+            copy.title = copyTitle
+        }
+        scope.onSelectionChange = update
+        format.onSelectionChange = update
+        update(0)
+    }
+
+    private func makeDocumentTextView(in scroll: NSScrollView) -> NSTextView {
         scroll.hasVerticalScroller = true
         let tv = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
         tv.isEditable = false
@@ -2333,11 +2710,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tv.isVerticallyResizable = true
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
-        tv.string = text
         scroll.documentView = tv
+        return tv
+    }
+
+    private func showDocument(title: String, text: String) {
+        let body = presentPopover(width: 520, height: 306)
+        body.addText(title, 36, 14, 448, 24, size: 15.5, weight: .semibold)
+        let scroll = body.place(NSScrollView(), 16, 48, 488, 198)
+        makeDocumentTextView(in: scroll).string = text
         body.place(LaunchActionButton(L("一键复制", ja: "コピー", en: "Copy All"), symbol: "doc.on.doc", primary: true) { [weak self] sender in
             if self?.copyToPasteboard(text) == true { sender.title = L("已复制", ja: "コピー済み", en: "Copied") }
         }, 197, 258, 126, 34)
+    }
+
+    private func showIPReputation(resume scenario: ScenarioID? = nil) {
+        guard !checking, !busyOperation else { return }
+        let body = presentPopover(width: 468, height: 282)
+        body.addText(L("IP 纯净度", ja: "IP リスク", en: "IP reputation"), 54, 17, 360, 24, size: 17, weight: .semibold)
+        body.addText(L("仅在点击查询时连接 my.ippure.com。IPPure 会看到本次出口 IP。结果仅在此显示，不写入报告。",
+                       ja: "照会時のみ my.ippure.com に接続し、接続元の IP が伝わります。結果はこの画面にのみ表示します。",
+                       en: "Only a manual check contacts my.ippure.com. IPPure sees your exit IP. Results stay here and are excluded from reports."),
+                     24, 48, 420, 51, size: 12, secondary: true)
+        let columns = [
+            L("风险分", ja: "リスク値", en: "Risk score"),
+            L("出口地区", ja: "接続地域", en: "Exit region"),
+            L("网络类型", ja: "回線種別", en: "Network type")
+        ]
+        let values = columns.enumerated().map { index, label -> NSTextField in
+            let x = CGFloat(24 + index * 140)
+            body.addText(label, x, 110, 140, 19, size: 11.5, secondary: true)
+            return body.addText("—", x, 133, 140, 26, size: 15, weight: .semibold)
+        }
+        let guidance = L("分数越低，IPPure 评估的风险越小。不同服务的判断可能不同。",
+                         ja: "低いほど IPPure のリスク評価が低くなります。判定はサービスごとに異なります。",
+                         en: "Lower means less risk according to IPPure. Other services may rate this IP differently.")
+        let hint = body.addText(guidance, 22, 166, 424, 38, size: 11.5, secondary: true)
+        body.place(LaunchActionButton(L("返回", ja: "戻る", en: "Back"), symbol: "chevron.left") { [weak self] _ in
+            self?.showNetworkCheck(resume: scenario)
+        }, 24, 222, 158, 36)
+        let label = L("查询一次", ja: "今回のみ照会", en: "Check once")
+        body.place(LaunchActionButton(label, symbol: "network", primary: true) { [weak self, weak body] sender in
+            guard let self, let body, self.overlay?.body === body, self.ipQuery == nil else { return }
+            let button = sender as? LaunchActionButton
+            button?.isEnabled = false
+            button?.setLoading(true)
+            values.forEach { $0.stringValue = "—" }
+            hint.stringValue = L("正在查询 IPPure…", ja: "IPPure に照会中…", en: "Checking with IPPure…")
+            self.ipQuery = IPReputationQuery.start { [weak self, weak body, weak button] result in
+                guard let self, let body, self.overlay?.body === body else { return }
+                self.ipQuery = nil
+                button?.setLoading(false)
+                button?.isEnabled = true
+                guard let result else {
+                    hint.stringValue = L("暂时无法取得评分，请稍后重试。", ja: "スコアを取得できません。後でもう一度お試しください。", en: "No score available. Please try again later.")
+                    return
+                }
+                values[0].stringValue = String(result.fraudScore) + " / 100"
+                values[1].stringValue = result.countryCode ?? "—"
+                values[2].stringValue = result.isResidential.map { $0
+                    ? L("住宅", ja: "住宅回線", en: "Residential")
+                    : L("非住宅", ja: "非住宅回線", en: "Non-residential") } ?? "—"
+                hint.stringValue = guidance
+            }
+        }, 194, 222, 250, 36)
     }
 
     private func showNetworkCheck(resume scenario: ScenarioID? = nil) {
@@ -2369,7 +2805,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let option = NSButton(checkboxWithTitle: L("同时检测 ChatGPT（连接 chatgpt.com）", ja: "ChatGPT も診断する（chatgpt.com に接続）", en: "Include ChatGPT (connect to chatgpt.com)"), target: nil, action: nil)
         option.state = includeChatGPT ? .on : .off
         option.isEnabled = !includeChatGPT
-        body.place(option, 24, 195, 456, 26)
+        body.place(option, 24, 195, 312, 26)
+        body.place(LaunchActionButton(L("IP 纯净度", ja: "IP リスク", en: "IP reputation"), symbol: "shield") { [weak self] _ in
+            self?.showIPReputation(resume: scenario)
+        }, 340, 192, 140, 32)
         body.place(LaunchActionButton(L("查看详情", ja: "詳細を見る", en: "Details"), symbol: "doc.text") { [weak self] _ in
             self?.showDocument(title: L("体检详情", ja: "診断の詳細", en: "Diagnostic report"), text: state.sanitizedReport)
         }, 24, 246, 144, 36)
@@ -2401,6 +2840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private func showAbout() {
+        guard !busyOperation else { NSSound.beep(); return }
         showNotice(
             title: L("Mac外区伴侣 纯净版 v\(appVersionString)", ja: "MacOverseas Clean v\(appVersionString)", en: "MacOverseas Clean v\(appVersionString)"),
             details: L(
@@ -2487,6 +2927,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openExternalURL("x-apple.systempreferences:com.apple.Network-Settings.extension")
             }
         }
+    }
+
+    private func launchAvailableTarget(_ target: ScenarioLaunchTarget) {
+        dismissOverlay()
+        #if LAUNCHPAD_TEST
+        lastLaunchedTarget = target
+        return
+        #else
+        switch target.action {
+        case .application(let path, let bundleID):
+            if FileManager.default.fileExists(atPath: path) {
+                openApplication(URL(fileURLWithPath: path))
+            } else if let bundleID, let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                openApplication(appURL)
+            } else {
+                openApplication(URL(fileURLWithPath: path))
+            }
+        case .url(let urlString):
+            openExternalURL(urlString)
+        }
+        #endif
     }
 
     private func openApplication(_ url: URL) {

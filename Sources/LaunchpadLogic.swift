@@ -55,9 +55,11 @@ enum LaunchTileStatus: Equatable {
     case unknownEligibility
     case available
     case remaining(Int)
+    case overseasRemaining(Int)
     case confirm
     case unsupported
     case recovery
+    case bridgeCovered
     case bridgeRunning
     case bridgeNeedsUpgrade
     case bridgeNeedsQwen
@@ -74,9 +76,11 @@ enum LaunchTileStatus: Equatable {
         case .checking: return L("检测中", ja: "診断中", en: "Checking")
         case .available: return L("检查通过", ja: "確認済み", en: "Checks passed")
         case .remaining(let n): return L("差 \(n) 步", ja: "残り \(n) 件", en: n == 1 ? "1 step left" : "\(n) steps left")
+        case .overseasRemaining(let n): return L("海外差 \(n) 步", ja: "海外 残\(n)件", en: "Global · \(n) left")
         case .confirm: return L("待确认", ja: "要確認", en: "Confirm")
         case .unsupported: return L("暂不支持", ja: "非対応", en: "Unsupported")
         case .recovery: return L("一键还原", ja: "ワンクリック復元", en: "Restore")
+        case .bridgeCovered: return L("桥接无需", ja: "解除不要", en: "Not Needed")
         case .bridgeRunning: return L("运行中", ja: "稼働中", en: "Running")
         case .bridgeNeedsUpgrade: return L("需更新组件", ja: "更新あり", en: "Update Needed")
         case .bridgeNeedsQwen: return L("待开千问", ja: "Qwen 未有効", en: "Enable Qwen")
@@ -86,6 +90,16 @@ enum LaunchTileStatus: Equatable {
         case .bridgeNotNeeded: return L("外区无需", ja: "海外枠不要", en: "Not Needed")
         }
     }
+}
+
+struct ScenarioLaunchTarget: Equatable {
+    enum Action: Equatable {
+        case application(path: String, bundleID: String?)
+        case url(String)
+    }
+
+    let buttonTitle: String
+    let action: Action
 }
 
 struct LaunchNextAction: Equatable {
@@ -144,6 +158,13 @@ struct LaunchpadState {
         if scenario == .chatgptExtension && (!snapshot.isAppleSilicon || !snapshot.supportsChatGPTExtensionOS || snapshot.eligibility.isExternalBootDriveBlocked) {
             return .unsupported
         }
+        if scenario == .appleIntelligence
+            && snapshot.isOnQwenTrackOS
+            && snapshot.isChinaAITrackBlockingChatGPT
+            && !snapshot.hasRegionSpoofKext
+            && snapshot.qwenBridge.isHealthy {
+            return .bridgeCovered
+        }
         let todo = remainingSteps(for: scenario)
         if scenario == .chatgptExtension && !snapshot.isEligibleForQwenBridgeUI {
             let ai = status(for: .appleIntelligence)
@@ -158,7 +179,20 @@ struct LaunchpadState {
             return .available
         }
         if todo.allSatisfy(\.isManualCheckable) { return .confirm }
+        if scenario == .appleIntelligence && shouldOfferAIRouteGuide {
+            return .overseasRemaining(todo.count)
+        }
         return .remaining(todo.count)
+    }
+
+    /// True for macOS 27.3+ China Qwen-track Apple Silicon Macs that haven't committed to either route yet
+    /// (neither zero-SIP QwenBridge nor RegionSpoof kext installed), where a concise 2-route comparison helps beginners.
+    var shouldOfferAIRouteGuide: Bool {
+        snapshot.isAppleSilicon
+            && snapshot.isOnQwenTrackOS
+            && snapshot.isChinaAITrackBlockingChatGPT
+            && !snapshot.qwenBridge.installed
+            && !snapshot.hasRegionSpoofKext
     }
 
     func status(forTile tile: LaunchpadTileID) -> LaunchTileStatus {
@@ -176,7 +210,7 @@ struct LaunchpadState {
             return snapshot.qwenBridgeHelperOutdated ? .bridgeNeedsUpgrade : .bridgeStopped
         }
         if snapshot.isEligibleForQwenBridgeUI { return .bridgeReady }
-        if !snapshot.isAppleSilicon || (!snapshot.supportsChinaAITrackOS && !snapshot.eligibility.isChinaAITrackActive) {
+        if !snapshot.isAppleSilicon || !snapshot.isOnQwenTrackOS {
             return .bridgeOSOnly
         }
         return .bridgeNotNeeded
@@ -208,7 +242,7 @@ struct LaunchpadState {
     var pendingScenarios: [ScenarioID] {
         ScenarioID.launchpadTiles.filter {
             switch status(for: $0) {
-            case .remaining, .confirm: return true
+            case .remaining, .overseasRemaining, .confirm: return true
             default: return false
             }
         }
@@ -222,10 +256,68 @@ struct LaunchpadState {
         return "\(region) · \(exitText)\(betaTag)"
     }
 
+    func availableLaunchTarget(
+        for scenario: ScenarioID,
+        chatGPTAppExists: Bool = Bundle(path: "/Applications/ChatGPT.app")?.bundleIdentifier == "com.openai.chat"
+    ) -> ScenarioLaunchTarget? {
+        switch scenario {
+        case .appleNews:
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开 Apple News", ja: "Apple News を開く", en: "Open Apple News"),
+                action: .application(path: "/System/Applications/News.app", bundleID: "com.apple.news")
+            )
+        case .intlMaps:
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开苹果地图", ja: "マップを開く", en: "Open Maps"),
+                action: .application(path: "/System/Applications/Maps.app", bundleID: "com.apple.Maps")
+            )
+        case .spotlightWeather:
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开天气", ja: "天気を開く", en: "Open Weather"),
+                action: .application(path: "/System/Applications/Weather.app", bundleID: "com.apple.weather")
+            )
+        case .mediaSuite:
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开 Apple TV", ja: "Apple TV を開く", en: "Open Apple TV"),
+                action: .application(path: "/System/Applications/TV.app", bundleID: "com.apple.TV")
+            )
+        case .appleIntelligence:
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开 Siri", ja: "Siri を開く", en: "Open Siri"),
+                action: .application(path: "/System/Applications/Siri.app", bundleID: "com.apple.siri.launcher")
+            )
+        case .chatgptExtension:
+            if chatGPTAppExists && !snapshot.qwenBridge.isHealthy {
+                return ScenarioLaunchTarget(
+                    buttonTitle: L("打开 ChatGPT", ja: "ChatGPT を開く", en: "Open ChatGPT"),
+                    action: .application(path: "/Applications/ChatGPT.app", bundleID: "com.openai.chat")
+                )
+            }
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开 Siri", ja: "Siri を開く", en: "Open Siri"),
+                action: .application(path: "/System/Applications/Siri.app", bundleID: "com.apple.siri.launcher")
+            )
+        case .privateRelay:
+            return ScenarioLaunchTarget(
+                buttonTitle: L("打开 iCloud 设置", ja: "iCloud 設定を開く", en: "Open iCloud Settings"),
+                action: .url("x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings")
+            )
+        case .devAndSafety:
+            return nil
+        }
+    }
+
     func availableNote(for scenario: ScenarioID) -> String {
         let betaNote = snapshot.isBetaOS
             ? L("（当前为测试版系统，每次 Beta 升级前建议先在「安全回退」还原定位，升级后如区码掉线再点一次刷新即可。）", ja: "（Beta 版 macOS です。Beta 更新前に「安全な復元」で位置を戻し、更新後に必要なら再更新してください。）", en: " (You're on a macOS beta. Restore location in Restore before beta updates, and refresh afterward if region spoofing resets.)")
             : ""
+        if scenario == .appleNews {
+            return L(
+                "各项条件都已满足，点下方按钮直接打开即可（若聚焦搜不到属正常，从这里一键启动）。\(betaNote)",
+                ja: "すべての条件を満たしています。下のボタンから直接起動できます（Spotlight に出ない場合もここから開けます）。\(betaNote)",
+                en: "All requirements are met—open Apple News directly below (handy if Spotlight hasn't indexed it yet).\(betaNote)"
+            )
+        }
         if scenario == .appleIntelligence && snapshot.eligibility.americiumLinwoodBlocked {
             return L(
                 "基础 Apple 智能已可用（写作工具 / 图乐园 / 照片消除）。新版 LLM Siri 灰度门由苹果服务端逐步开放。\(betaNote)",
@@ -369,12 +461,17 @@ struct LaunchpadState {
             )
 
         case "gpt.step0":
+            let onQwenOS = snapshot.isOnQwenTrackOS
             if !snapshot.eligibilityLockedFiles.isEmpty {
                 let hasSchg = snapshot.eligibilityLockedFiles.contains(where: \.isSystemImmutable)
                 return LaunchNextAction(
                     summary: hasSchg
-                        ? L("检测到资格文件带 schg 系统锁，无法脱离千问轨；先解锁并刷新资格。", ja: "資格ファイルの schg ロックにより Qwen 枠を解除できません。先にロック解除＆更新してください。", en: "Eligibility files have an schg system lock, keeping Siri on the Qwen track. Unlock and refresh eligibility first.")
-                        : L("检测到旧方案给 eligibility.plist 加过 uchg 只读锁，先一键解锁并刷新资格才能脱离千问轨。", ja: "旧方式の uchg ロックが残っているため Qwen 枠から抜けられません。ワンクリックでロック解除＆更新できます。", en: "A legacy uchg read-only lock on eligibility.plist prevents leaving the Qwen track. Unlock and refresh eligibility in one click."),
+                        ? (onQwenOS
+                            ? L("检测到资格文件带 schg 系统锁，无法脱离千问轨；先解锁并刷新资格。", ja: "資格ファイルの schg ロックにより Qwen 枠を解除できません。先にロック解除＆更新してください。", en: "Eligibility files have an schg system lock, keeping Siri on the Qwen track. Unlock and refresh eligibility first.")
+                            : L("检测到资格文件带 schg 系统锁，先解锁并刷新资格。", ja: "資格ファイルに schg ロックが残っています。先にロック解除＆更新してください。", en: "Eligibility files have an schg system lock. Unlock and refresh eligibility first."))
+                        : (onQwenOS
+                            ? L("检测到旧方案给 eligibility.plist 加过 uchg 只读锁，先一键解锁并刷新资格才能脱离千问轨。", ja: "旧方式の uchg ロックが残っているため Qwen 枠から抜けられません。ワンクリックでロック解除＆更新できます。", en: "A legacy uchg read-only lock on eligibility.plist prevents leaving the Qwen track. Unlock and refresh eligibility in one click.")
+                            : L("检测到旧方案给 eligibility.plist 加过 uchg 只读锁，先一键解锁并刷新资格。", ja: "旧方式の uchg ロックが eligibility.plist に残っています。ワンクリックでロック解除＆更新できます。", en: "A legacy uchg read-only lock remains on eligibility.plist. Unlock and refresh eligibility in one click.")),
                     buttonLabel: L("一键解锁旧锁并刷新资格", ja: "ロック解除して資格を更新", en: "Unlock & Refresh Eligibility"),
                     destination: .builtInRegionSpoofUnlockAndRefresh,
                     canRefreshPCC: false,
@@ -384,7 +481,9 @@ struct LaunchpadState {
             if snapshot.regionClass.isChinaMainland {
                 if snapshot.sip.kextSigningDisabled {
                     return LaunchNextAction(
-                        summary: L("国行 CH/A 在 27.3 默认锁死千问（仅换账号或挂代理切不掉）；恢复模式已放行，一键安装内置区码解锁并重启即可切回 ChatGPT。", ja: "中国本土版 CH/A は 27.3 で既定が Qwen に固定されます。リカバリ許可済みのため、内蔵地域コード解除を導入し再起動すると ChatGPT へ切り替わります。", en: "Mainland China (CH/A) Macs lock Siri to Qwen on 27.3 (changing account or proxy alone won't switch it). Recovery Mode is ready—install the built-in region unlock and restart to restore ChatGPT."),
+                        summary: onQwenOS
+                            ? L("国行 CH/A 在 27.3 默认锁死千问（仅换账号或挂代理切不掉）；恢复模式已放行，一键安装内置区码解锁并重启即可切回 ChatGPT。", ja: "中国本土版 CH/A は 27.3 で既定が Qwen に固定されます。リカバリ許可済みのため、内蔵地域コード解除を導入し再起動すると ChatGPT へ切り替わります。", en: "Mainland China (CH/A) Macs lock Siri to Qwen on 27.3 (changing account or proxy alone won't switch it). Recovery Mode is ready—install the built-in region unlock and restart to restore ChatGPT.")
+                            : L("恢复模式已放行，一键安装内置国行区码解锁并重启即可解锁 Apple 智能与 ChatGPT 扩展。", ja: "リカバリ設定は完了しています。内蔵の地域コード解除を導入して再起動すると ChatGPT 拡張を有効にできます。", en: "Recovery Mode is ready. Install the built-in region unlock and restart to enable Apple Intelligence and the ChatGPT extension."),
                         buttonLabel: L("一键安装国行区码解锁", ja: "地域コード解除をインストール", en: "Install Region Unlock"),
                         destination: .builtInRegionSpoofInstall,
                         canRefreshPCC: false,
@@ -392,7 +491,9 @@ struct LaunchpadState {
                     )
                 }
                 return LaunchNextAction(
-                    summary: L("国行 CH/A 在 27.3 默认锁死千问；先在恢复模式放行 1 次第三方扩展，回来一键安装区码解锁即可切回 ChatGPT。", ja: "中国本土版 CH/A は 27.3 で既定が Qwen に固定されます。リカバリで 1 回だけ拡張を許可し、再起動後に内蔵解除を導入すると ChatGPT へ戻せます。", en: "Mainland China (CH/A) Macs lock Siri to Qwen on 27.3. Allow third-party extensions once in Recovery Mode, then install the region unlock here to switch back to ChatGPT."),
+                    summary: onQwenOS
+                        ? L("国行 CH/A 在 27.3 默认锁死千问；先在恢复模式放行 1 次第三方扩展，回来一键安装区码解锁即可切回 ChatGPT。", ja: "中国本土版 CH/A は 27.3 で既定が Qwen に固定されます。リカバリで 1 回だけ拡張を許可し、再起動後に内蔵解除を導入すると ChatGPT へ戻せます。", en: "Mainland China (CH/A) Macs lock Siri to Qwen on 27.3. Allow third-party extensions once in Recovery Mode, then install the region unlock here to switch back to ChatGPT.")
+                        : L("国行 CH/A 需先解锁硬件区码；在恢复模式放行 1 次第三方扩展，回来一键安装即可启用 ChatGPT 扩展。", ja: "中国本土版 CH/A はハードウェア地域コード解除が必要です。リカバリで 1 回拡張を許可し、再起動後に内蔵解除を導入してください。", en: "Mainland China (CH/A) Macs require a region unlock. Allow third-party extensions once in Recovery Mode, then install the region unlock here."),
                     buttonLabel: L("查看 3 步恢复模式引导", ja: "リカバリ 3 ステップガイドを見る", en: "View 3-Step Recovery Guide"),
                     destination: .builtInRecoveryGuide,
                     canRefreshPCC: false,
@@ -401,7 +502,9 @@ struct LaunchpadState {
             }
             if snapshot.eligibility.effectiveAppStoreRegion == "CN" {
                 return LaunchNextAction(
-                    summary: L("当前「媒体与购买项目」为国区 CN，会命中千问轨；切外区 Apple ID 后重启 1 次即可（不影响主 iCloud，外版免关 SIP）。", ja: "「メディアと購入」が中国（CN）のため Qwen 枠になります。海外 Apple Account へ切り替えて再起動してください（メイン iCloud 維持・SIP 不要）。", en: "Media & Purchases is set to China (CN), which triggers the Qwen track. Switch to a non-China Apple Account and restart once (main iCloud unchanged, no SIP changes needed on overseas Macs)."),
+                    summary: onQwenOS
+                        ? L("当前「媒体与购买项目」为国区 CN，会命中千问轨；切外区 Apple ID 后重启 1 次即可（不影响主 iCloud，外版免关 SIP）。", ja: "「メディアと購入」が中国（CN）のため Qwen 枠になります。海外 Apple Account へ切り替えて再起動してください（メイン iCloud 維持・SIP 不要）。", en: "Media & Purchases is set to China (CN), which triggers the Qwen track. Switch to a non-China Apple Account and restart once (main iCloud unchanged, no SIP changes needed on overseas Macs).")
+                        : L("当前「媒体与购买项目」为国区 CN；切外区 Apple ID 后重启 1 次即可（不影响主 iCloud，免关 SIP）。", ja: "「メディアと購入」が中国（CN）です。海外 Apple Account へ切り替えて再起動してください（メイン iCloud 維持・SIP 不要）。", en: "Media & Purchases is set to China (CN). Switch to a non-China Apple Account and restart once (main iCloud unchanged, no SIP changes needed)."),
                     buttonLabel: L("打开账户设置", ja: "アカウント設定を開く", en: "Open Account Settings"),
                     destination: .settings(url: accountURL),
                     canRefreshPCC: false,
@@ -410,7 +513,9 @@ struct LaunchpadState {
             }
             if snapshot.hasRegionSpoofKext && snapshot.regionClass.isHardwareRegionReady && snapshot.eligibility.isChinaPolicyActiveByEligibility {
                 return LaunchNextAction(
-                    summary: L("区码已为海外，但资格仍滞留在千问轨；一键刷新 AI 资格并重启 1 次 Mac，系统会自动把千问重置为 ChatGPT。", ja: "地域コードは海外化済みですが資格が Qwen 枠のままです。AI 資格を更新して Mac を 1 回再起動すると自動で ChatGPT へ戻ります。", en: "Region code is overseas, but eligibility is still on the Qwen track. Refresh AI eligibility and restart once so macOS resets Qwen back to ChatGPT."),
+                    summary: onQwenOS
+                        ? L("区码已为海外，但资格仍滞留在千问轨；一键刷新 AI 资格并重启 1 次 Mac，系统会自动把千问重置为 ChatGPT。", ja: "地域コードは海外化済みですが資格が Qwen 枠のままです。AI 資格を更新して Mac を 1 回再起動すると自動で ChatGPT へ戻ります。", en: "Region code is overseas, but eligibility is still on the Qwen track. Refresh AI eligibility and restart once so macOS resets Qwen back to ChatGPT.")
+                        : L("区码伪装扩展已安装，一键刷新 AI 资格并重启 1 次 Mac 即可生效。", ja: "地域コード偽装拡張は導入済みです。AI 資格を更新して Mac を 1 回再起動してください。", en: "RegionSpoof is installed. Refresh AI eligibility and restart your Mac once to apply."),
                     buttonLabel: L("一键刷新 AI 资格", ja: "AI 資格をワンクリック更新", en: "Refresh AI Eligibility"),
                     destination: .builtInRegionSpoofRefresh,
                     canRefreshPCC: false,
@@ -419,7 +524,9 @@ struct LaunchpadState {
             }
             if snapshot.countrydCombined.contains("CN") {
                 return LaunchNextAction(
-                    summary: L("当前定位国家码含 CN，易触发中国千问轨；一键锁定美区海外定位并重启 1 次 Mac 即可切回 ChatGPT（免关 SIP）。", ja: "位置国コードに CN が残っています。米国ロケーションをロックして Mac を 1 回再起動すると Qwen 枠を解除できます（SIP 不要）。", en: "Your location country code includes CN, which can trigger the China Qwen track. Lock a US location and restart once to restore ChatGPT (no SIP changes needed)."),
+                    summary: onQwenOS
+                        ? L("当前定位国家码含 CN，易触发中国千问轨；一键锁定美区海外定位并重启 1 次 Mac 即可切回 ChatGPT（免关 SIP）。", ja: "位置国コードに CN が残っています。米国ロケーションをロックして Mac を 1 回再起動すると Qwen 枠を解除できます（SIP 不要）。", en: "Your location country code includes CN, which can trigger the China Qwen track. Lock a US location and restart once to restore ChatGPT (no SIP changes needed).")
+                        : L("当前定位国家码含 CN；一键锁定美区海外定位并重启 1 次 Mac（免关 SIP）。", ja: "位置国コードに CN が残っています。米国ロケーションをロックして Mac を 1 回再起動してください（SIP 不要）。", en: "Your location country code includes CN. Lock a US location and restart your Mac once (no SIP changes needed)."),
                     buttonLabel: L("一键切美区海外定位", ja: "米国ロケーションを設定", en: "Set US Location"),
                     destination: .builtInLocation(preset: .applePark, switchRegionToUS: false),
                     canRefreshPCC: false,
@@ -427,7 +534,9 @@ struct LaunchpadState {
                 )
             }
             return LaunchNextAction(
-                summary: L("条件已脱离中国轨，刷新服务并重启 1 次 Mac 后重进系统设置，扩展栏会自动从千问重置为 ChatGPT。", ja: "条件は海外枠へ移行済みです。サービスを更新し Mac を 1 回再起動して設定を開き直すと、自動で Qwen から ChatGPT へ切り替わります。", en: "Your Mac is off the China track. Refresh services, restart once, and reopen System Settings—Extensions will reset from Qwen back to ChatGPT."),
+                summary: onQwenOS
+                    ? L("条件已脱离中国轨，刷新服务并重启 1 次 Mac 后重进系统设置，扩展栏会自动从千问重置为 ChatGPT。", ja: "条件は海外枠へ移行済みです。サービスを更新し Mac を 1 回再起動して設定を開き直すと、自動で Qwen から ChatGPT へ切り替わります。", en: "Your Mac is off the China track. Refresh services, restart once, and reopen System Settings—Extensions will reset from Qwen back to ChatGPT.")
+                    : L("刷新服务并重启 1 次 Mac 后重进系统设置，检查并开启 ChatGPT 扩展。", ja: "サービスを更新し Mac を 1 回再起動して設定を開き直し、ChatGPT 拡張を確認してください。", en: "Refresh services, restart once, and reopen System Settings to enable the ChatGPT extension."),
                 buttonLabel: L("打开 Siri 与 ChatGPT 设置", ja: "Siri・ChatGPT 設定を開く", en: "Open Siri & ChatGPT Settings"),
                 destination: .settings(url: siriURL),
                 canRefreshPCC: true,
@@ -531,12 +640,18 @@ struct LaunchpadState {
         default:
             let appLabel = snapshot.detectedProxyAppName.map { L("打开 \($0)", ja: "\($0) を開く", en: "Open \($0)") } ?? L("打开网络设置", ja: "ネットワーク設定を開く", en: "Open Network Settings")
             let summary: String
-            if snapshot.probes.appleMITMDetected && step.id == "ai.step4" {
+            if snapshot.probes.appleMITMDetected && (step.id == "ai.step4" || step.id == "gpt.step1") {
                 summary = L("检测到代理正在解密 Apple 连接（旧版 wloc 残留），请先关闭 Apple MITM 再试。", ja: "プロキシが Apple 通信を復号しています（旧 wloc 残留）。先に Apple MITM をオフにしてください。", en: "Your proxy is decrypting Apple traffic (legacy wloc leftover). Turn off Apple MITM first and retry.")
             } else if snapshot.probes.proxyMode == .systemProxyOnly {
                 summary = L("打开代理软件的「TUN / 增强模式」并选海外节点（Surge 顺便关掉「设为系统代理」）。", ja: "プロキシで「TUN / 拡張モード」をオンにして海外ノードを選択してください（Surge はシステムプロキシをオフ）。", en: "Enable TUN / Enhanced Mode in your proxy app and pick an overseas node (in Surge, also turn off Set as System Proxy).")
             } else if step.id == "gpt.step1" {
-                summary = L("打开代理「TUN 模式」并切到美国 / 日本 / 新加坡节点（OpenAI 不支持香港出口）。", ja: "プロキシの「TUN モード」をオンにし、米国・日本・シンガポール等を選択してください（香港は OpenAI 非対応）。", en: "Enable TUN Mode in your proxy and switch to a US, Japan, or Singapore node (OpenAI doesn't support Hong Kong exits).")
+                if snapshot.probes.isDaemonTrafficRouted && snapshot.probes.chatgpt.isOK && !snapshot.probes.pccRelay.isOK {
+                    summary = L("OpenAI 已通，但 apple-relay 不通：请将 apple-relay.* 置顶走海外（避开 Apple 直连组）。", ja: "OpenAI は疎通していますが apple-relay に到達できません。apple-relay.* を先頭で海外経由にしてください。", en: "OpenAI is reachable, but apple-relay failed—pin apple-relay.* above Apple DIRECT rules.")
+                } else {
+                    summary = L("打开代理「TUN 模式」并切到美国 / 日本 / 新加坡节点（OpenAI 不支持香港出口）。", ja: "プロキシの「TUN モード」をオンにし、米国・日本・シンガポール等を選択してください（香港は OpenAI 非対応）。", en: "Enable TUN Mode in your proxy and switch to a US, Japan, or Singapore node (OpenAI doesn't support Hong Kong exits).")
+                }
+            } else if step.id == "relay.step2" && snapshot.probes.isDaemonTrafficRouted && snapshot.probes.pepGcc == "CN" {
+                summary = L("TUN 已生效，但 ls.apple.com 被 Apple/CN 直连规则截走，请置顶到直连规则之前。", ja: "TUN は有効ですが ls.apple.com が Apple/CN 直結ルールに奪われています。直結ルールより先頭へ配置してください。", en: "TUN is active, but ls.apple.com is hitting Apple/CN DIRECT rules—pin it above DIRECT rules.")
             } else {
                 summary = L("检查代理的 TUN 模式和海外节点。规则模式不通时可查看代理配置建议。", ja: "プロキシの「TUN モード」と海外ノードを確認してください。ルールモードで接続できない場合はプロキシ設定のヒントをご覧ください。", en: "Check TUN mode and the selected proxy server. Review the proxy rules if needed.")
             }
@@ -589,8 +704,19 @@ struct LaunchpadState {
         )
     }
 
-    func relatedProxyScenarios(for scenes: [ScenarioID]) -> [ScenarioID] {
-        var set = Set(scenes.filter { remainingSteps(for: $0).contains(where: \.relatedProxySection) })
+    // Manual export follows unfinished network steps only. AI handoff adds its own prerequisites.
+    var pendingProxyScenarios: [ScenarioID] {
+        let pending = Set(pendingScenarios)
+        return ScenarioID.launchpadTiles.filter { scene in
+            // A failed PCC check can block the ChatGPT tile behind the AI prerequisite.
+            let blockedGPT = scene == .chatgptExtension && snapshot.probes.wasTested
+                && snapshot.probes.chatgpt != .pending && status(for: scene) == .needsAppleIntelligence
+            return (pending.contains(scene) || blockedGPT) && remainingSteps(for: scene).contains(where: \.relatedProxySection)
+        }
+    }
+
+    private var relatedProxyScenarios: [ScenarioID] {
+        var set = Set(pendingProxyScenarios)
         if set.contains(.chatgptExtension) { set.insert(.appleIntelligence) }
         if set.contains(.appleIntelligence) {
             set.insert(.intlMaps)
@@ -672,8 +798,15 @@ struct LaunchpadState {
         let needsRegionSpoof = scenes.contains { scene in
             remainingSteps(for: scene).contains { $0.id == "ai.step1" } && snapshot.regionClass.isChinaMainland
         }
-        let sipPolicy = needsRegionSpoof
+        let routeChoicePrefix = (needsRegionSpoof && shouldOfferAIRouteGuide)
             ? L(
+                "【动手前先二选一确认】当前为 macOS 27.3+ 国行千问轨：如果用户只需给 Siri 换任意大模型（Claude / GPT / DeepSeek 等），**切勿带用户进恢复模式或改 SIP**，直接让用户在 Mac外区伴侣首页点「Siri 使用任何模型」启用免 SIP 千问桥接即可（保留 iOS App）；仅当用户明确要全套海外版（含海外 Apple 智能 / 原生 ChatGPT / Apple News / 国际地图）时才继续下面恢复模式流程。",
+                ja: "【実行前にまずルート確認】macOS 27.3+ 中国本土枠です。Siri のモデル切替（Claude / GPT / DeepSeek 等）だけが目的の場合、**リカバリや SIP 変更は不要**です（ホームの「Siri で任意モデル」から SIP 不要ブリッジを使用）。海外フル解除を希望する場合のみ以下の手順へ進んでください。",
+                en: "[Confirm Route First] This is a macOS 27.3+ China Qwen-track Mac. If the user only wants Any AI for Siri (Claude / GPT / DeepSeek, etc.), **do NOT enter Recovery Mode or touch SIP**—direct them to the \"Any AI for Siri\" Zero-SIP Qwen Bridge tile instead (keeps iOS apps). Proceed with Recovery Mode below only if they explicitly want the full overseas unlock."
+            ) + " "
+            : ""
+        let sipPolicy = needsRegionSpoof
+            ? routeChoicePrefix + L(
                 "涉及国行 CH/A 解锁 Apple 智能：Mac外区伴侣已内置 `enableMacosAI`（`RegionSpoof.kext`，Apache-2.0）；只需带我在恢复模式放行第三方内核扩展 + `csrutil enable --without kext`，重启回桌面后直接在软件里点「一键安装国行区码解锁」即可（提前告知副作用：无法运行 iOS App，可随时在安全回退一键卸载）。",
                 ja: "中国本土版 CH/A の Apple Intelligence 解除を含みます：MacOverseas に `enableMacosAI`（`RegionSpoof.kext`, Apache-2.0）が内蔵されています。リカバリモードでサードパーティ製カーネル拡張許可＋`csrutil enable --without kext` を行い、再起動後にアプリ内でワンクリック導入してください（副作用：iOS アプリが動作不可になりますが、いつでも復元可能です）。",
                 en: "Includes Mainland China (CH/A) Apple Intelligence unlock: MacOverseas bundles `enableMacosAI` (`RegionSpoof.kext`, Apache-2.0). Guide me to allow third-party kernel extensions and run `csrutil enable --without kext` in Recovery Mode, then click \"Install Region Unlock\" in the app after rebooting (note: iOS apps won't run while active; removable anytime via Restore)."
@@ -684,7 +817,7 @@ struct LaunchpadState {
                 en: "All pending items work without disabling SIP: **do NOT disable SIP or lower system security!**"
             )
 
-        let proxyScopes = relatedProxyScenarios(for: scenes)
+        let proxyScopes = relatedProxyScenarios
         let proxyDomainsNote: String
         if proxyScopes.isEmpty {
             proxyDomainsNote = ""
@@ -706,9 +839,9 @@ struct LaunchpadState {
                 )
             let needsProcs = active.contains(.appleIntelligence) || active.contains(.chatgptExtension)
             proxyDomainsNote = L(
-                "\n- **代理分流合并一次改完**：自动查找我电脑上运行的 Clash Verge / FlClash / Surge / Shadowrocket 真实配置与真实节点分组名，**先备份原文件**，经我同意后把走海外代理的域名（\(proxyDomains.joined(separator: "、"))\(needsProcs ? " 及 assistantd/Siri/SiriPreferenceExtension 等 AI 进程" : "")）置顶\(directClause)，确认已开启 TUN/增强模式（Surge 只开增强模式、关闭系统代理），彻底关闭旧版 `wloc` 残留的 Apple MITM；Mihomo `fake-ip-filter` 请用 `+.` 前缀。",
-                ja: "\n- **プロキシ設定を一括最適化**：動作中の Clash Verge / FlClash / Surge / Shadowrocket の実設定とグループ名を調べ、**元ファイルをバックアップ後**、承認を得て海外経由ドメイン（\(proxyDomains.joined(separator: "、"))\(needsProcs ? " および assistantd/Siri/SiriPreferenceExtension 等の AI プロセス" : "")）を先頭へ配置\(directClause)。TUN／拡張モード（Surge はシステムプロキシをオフ）と旧 `wloc` Apple MITM の無効化を確認し、Mihomo `fake-ip-filter` には `+.` プレフィックスを使ってください。",
-                en: "\n- **Optimize proxy rules in one pass**: Locate my active Clash Verge / FlClash / Surge / Shadowrocket config and real proxy group names, **back up the original file first**, and after my approval pin the overseas domains (\(proxyDomains.joined(separator: ", "))\(needsProcs ? " plus AI processes such as assistantd/Siri/SiriPreferenceExtension" : "")) at the top\(directClause). Verify TUN / Enhanced Mode is on (in Surge, turn off System Proxy), disable any legacy `wloc` Apple MITM, and use the `+.` prefix in Mihomo `fake-ip-filter`."
+                "\n- **代理分流合并一次改完**：自动查找我电脑上运行的 Clash Verge / FlClash / Surge 真实配置与真实节点分组名（**若识别到 Mac 版 Shadowrocket/小火箭，它属 iOS 沙盒 App，切勿在终端搜改沙盒容器文件以免白烧额度，改为直接给出干净规则让我在小火箭界面粘贴/导入并检查 `[General]` 的 `bypass-system`/`skip-proxy`**），**先备份原文件**，经我同意后把走海外代理的域名（\(proxyDomains.joined(separator: "、"))\(needsProcs ? " 及 assistantd/Siri/SiriPreferenceExtension 等 AI 进程" : "")）置顶\(directClause)，确认已开启 TUN/增强模式（Surge 只开增强模式、关闭系统代理），彻底关闭旧版 `wloc` 残留的 Apple MITM；Mihomo `fake-ip-filter` 请用 `+.` 前缀。",
+                ja: "\n- **プロキシ設定を一括最適化**：動作中の Clash Verge / FlClash / Surge の実設定とグループ名を調べ（**Mac 版 Shadowrocket は iOS サンドボックスアプリのためターミナルでコンテナ設定を書き換えず、UI 貼り付け用のルール提示と `[General]` の `bypass-system`/`skip-proxy` 確認を案内してください**）、**元ファイルをバックアップ後**、承認を得て海外経由ドメイン（\(proxyDomains.joined(separator: "、"))\(needsProcs ? " および assistantd/Siri/SiriPreferenceExtension 等の AI プロセス" : "")）を先頭へ配置\(directClause)。TUN／拡張モード（Surge はシステムプロキシをオフ）と旧 `wloc` Apple MITM の無効化を確認し、Mihomo `fake-ip-filter` には `+.` プレフィックスを使ってください。",
+                en: "\n- **Optimize proxy rules in one pass**: Locate my active Clash Verge / FlClash / Surge config and real proxy group names (**if Mac Shadowrocket is detected, it is an iOS sandboxed app—do NOT search/edit its container files in Terminal; output clean rule lines for manual import in Shadowrocket UI and check `[General]` `bypass-system`/`skip-proxy`**), **back up the original file first**, and after my approval pin the overseas domains (\(proxyDomains.joined(separator: ", "))\(needsProcs ? " plus AI processes such as assistantd/Siri/SiriPreferenceExtension" : "")) at the top\(directClause). Verify TUN / Enhanced Mode is on (in Surge, turn off System Proxy), disable any legacy `wloc` Apple MITM, and use the `+.` prefix in Mihomo `fake-ip-filter`."
             )
         }
 
