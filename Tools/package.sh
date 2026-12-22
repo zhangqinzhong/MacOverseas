@@ -20,9 +20,9 @@ trap cleanup EXIT
 APP_STAGE="$STAGE/Mac外区伴侣.app"
 bash "$ROOT/build.sh" "$APP_STAGE"
 
-DMG_NAME="MacOverseas-${VERSION}-macOS-Universal.dmg"
-ZIP_NAME="MacOverseas-${VERSION}-macOS-Universal.zip"
-SHA_NAME="MacOverseas-${VERSION}-SHA256.txt"
+DMG_NAME="MacOverseas-Clean-${VERSION}-macOS-Universal.dmg"
+ZIP_NAME="MacOverseas-Clean-${VERSION}-macOS-Universal.zip"
+SHA_NAME="MacOverseas-Clean-${VERSION}-SHA256.txt"
 rm -f "$OUT_DIR/$DMG_NAME" "$OUT_DIR/$ZIP_NAME" "$OUT_DIR/$SHA_NAME"
 
 # 1) Build Universal 2 ZIP
@@ -31,7 +31,7 @@ ditto -c -k --sequesterRsrc --keepParent "$APP_STAGE" "$OUT_DIR/$ZIP_NAME"
 # 2) Build Universal 2 DMG with Applications symlink for drag-and-drop install
 DMG_SRC="$STAGE/dmg-src"
 RW_DMG="$STAGE/MacOverseas-rw.dmg"
-VOLUME_NAME="Mac外区伴侣"
+VOLUME_NAME="Mac外区伴侣 纯净版"
 mkdir -p "$DMG_SRC"
 ditto "$APP_STAGE" "$DMG_SRC/Mac外区伴侣.app"
 ln -s /Applications "$DMG_SRC/Applications"

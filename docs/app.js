@@ -21,7 +21,7 @@ const SCENARIOS = [
     id: "apple_news",
     title: "Apple News & News+",
     short: "美/英/加/澳区新闻聚合，可保留中文系统界面",
-    gates: "内置一键美区定位（或 MacGPS）+ 锁定 countryd + 系统地区 US/GB/CA/AU + 代理放行",
+    gates: "内置一键美区定位（或 MacGPS）+ 锁定 countryd + 系统地区与出口为 US/GB/CA/AU，代理覆盖 gateway.icloud.com 和 News API",
     macgps: "已内置（可选 MacGPS）",
     sip: "无需关闭 SIP",
     sipRequiredForCH: false,
@@ -100,10 +100,10 @@ function loadPersistedState() {
     const g = params.get("g");
     if (g) state.proxyGroup = MacOverseasEngine.sanitizeProxyGroup(g);
     const s = params.get("s");
-    if (s) {
+    if (s !== null) {
       const validIds = new Set(SCENARIOS.map((x) => x.id));
       const picked = s.split(",").filter((x) => validIds.has(x));
-      if (picked.length) state.selected = new Set(picked);
+      state.selected = new Set(picked);
     }
   }
 }
@@ -172,7 +172,7 @@ function renderScenarioCards() {
   const wrap = document.getElementById("scenario-cards");
   wrap.innerHTML = SCENARIOS.map((s) => {
     const sel = state.selected.has(s.id) ? "selected" : "";
-    return `<button type="button" class="sc-card ${sel}" data-sc="${s.id}">
+    return `<button type="button" class="sc-card ${sel}" data-sc="${s.id}" aria-pressed="${state.selected.has(s.id)}">
       <strong>${state.selected.has(s.id) ? "✓ " : ""}${s.title}</strong>
       <span>${s.short}</span>
     </button>`;
@@ -181,7 +181,7 @@ function renderScenarioCards() {
   wrap.querySelectorAll(".sc-card").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.sc;
-      if (state.selected.has(id) && state.selected.size > 1) {
+      if (state.selected.has(id)) {
         state.selected.delete(id);
       } else {
         state.selected.add(id);
@@ -193,6 +193,18 @@ function renderScenarioCards() {
 
 function buildSteps() {
   const s = state.selected;
+  if (!s.size) return { steps: [], needsSIP: false };
+  if (s.size === 1 && s.has("dev_and_safety")) {
+    return {
+      needsSIP: false,
+      steps: [{
+        id: "web.restore",
+        title: "在 Mac外区伴侣 中打开「安全回退」",
+        doneSummary: "已检查回退选项",
+        desc: "按需选择还原项目，保留现有代理配置。",
+      }],
+    };
+  }
   const wantsAI = s.has("apple_intelligence") || s.has("chatgpt_extension");
   const isCH = state.region === "ch" || state.region === "unknown";
   const isSpoofed = state.region === "spoofed";
@@ -205,9 +217,7 @@ function buildSteps() {
       id: "web.sip",
       title: "国行前置：用 enableMacosAI 伪装设备区码（LL/A）",
       doneSummary: "已伪装区码",
-      desc: "仅 Apple Silicon（M1+）国行 CH/A 需要。先备份 → 进恢复模式勾选「降低安全性 → 允许第三方内核扩展」→ 同一次恢复模式终端运行 <code>csrutil enable --without kext</code> → 重启后运行 <code>sudo ./install.sh</code> 并在隐私与安全性点击允许重启。",
-      links: [{ label: "打开 enableMacosAI", href: "https://github.com/SkyBlue997/enableMacosAI" }],
-      cmd: "sudo ./install.sh status && sudo ./install.sh pcc",
+      desc: "仅部分国行 Apple 芯片机型需要。此扩展以内核权限运行并配置开机加载。请先备份，再按纯净版应用内的提示核对启动安全性和 SIP 要求。卸载后需在恢复环境中手动还原安全设置。",
     });
   } else if (wantsAI && isSpoofed) {
     steps.push({
@@ -251,7 +261,6 @@ function buildSteps() {
       title: "一键海外定位并锁定 countryd（软件已内置，亦可用 MacGPS 自由选点）",
       doneSummary: "海外定位与 countryd 已就绪",
       desc: `直接在 <strong>Mac外区伴侣 App</strong> 内点击一键海外定位即可自动锁定 <code>countryCodeCache.plist</code> 抵御国内 Wi-Fi 干扰（与 <strong>MacGPS</strong> 备份互通）；${extra}`,
-      links: [{ label: "下载伴侣 App", href: "https://github.com/yushu-ing/MacOverseas/releases/latest" }, { label: "配套 MacGPS", href: "https://github.com/chuupiAye/macgps/releases" }],
     });
   }
 
@@ -289,6 +298,10 @@ function buildSteps() {
 }
 
 function buildAIPrompt() {
+  if (!state.selected.size) return "";
+  if (state.selected.size === 1 && state.selected.has("dev_and_safety")) {
+    return "请帮我只读检查 Mac外区伴侣的安全回退选项，保留现有代理配置和原始备份。";
+  }
   const chosen = SCENARIOS.filter((x) => state.selected.has(x.id)).map((x) => x.title).join("、");
   const regionMap = { ch: "国行 Mac（CH/A）", spoofed: "国行已伪装（RegionSpoof.kext）", overseas: "原生海外版 Mac", unknown: "未确认区码" };
   const proxyLabel = {
@@ -316,14 +329,12 @@ function buildAIPrompt() {
     ...(todoLines.length ? todoLines : ["- 全部已完成，如使用仍有异常请帮我排查网络分流与账号地区"]),
     "",
     "### 请这样帮我操作（零门槛交互）",
-    "1. 先运行只读核查（了解我的真实现状再动手）：",
+    "1. 先在本机只读核查，联网检测须另行征得同意。",
     "   - ioreg -ard1 -c IOPlatformExpertDevice | plutil -p - | grep region-info",
     "   - sw_vers && uname -m && defaults read -g AppleLanguages | head -n 4 && defaults read -g AppleLocale",
     "   - csrutil status; nvram boot-args 2>/dev/null || true",
     "   - ls -lO /private/var/db/com.apple.countryd/countryCodeCache.plist 2>&1",
-    "   - curl -sS --max-time 6 https://gspe1-ssl.ls.apple.com/pep/gcc && echo",
     "   - scutil --proxy && scutil <<< 'show State:/Network/Global/IPv4'",
-    "   - curl -sS --max-time 6 https://chatgpt.com/cdn-cgi/trace | grep -E '^(loc|colo)='",
     "2. 能你代劳的请先备份再经我同意直接改好：自动查找我本机代理软件的真实配置文件与真实节点分组名，置顶相关域名/进程并确认开启 TUN（Surge 只开增强模式、关闭系统代理），彻底关闭旧版 wloc 残留的 Apple MITM；Mihomo fake-ip-filter 请用 '+.' 前缀。",
     "3. 必须我本人点的（输密码、登录外区 ID、进恢复模式、重启 Mac）：用最简短的 1-2-3 步大白话告诉我点哪里，等我回「好了」再做下一步。",
     "4. 安全红线：严禁删除 /var/db/mac-location-preferences-probe/；遇 32001 限流勿连点；所有修改前先备份并向我确认。",
@@ -346,11 +357,12 @@ function renderAll() {
   const { steps, needsSIP } = buildSteps();
   const sipBadge = document.getElementById("roadmap-sip-badge");
   sipBadge.textContent = needsSIP ? "国行 AI 需调整 SIP" : "全程无需关闭 SIP";
-  sipBadge.className = `badge ${needsSIP ? "orange" : "green"}`;
+  sipBadge.className = steps.length ? `badge ${needsSIP ? "orange" : "green"}` : "hidden";
 
   const remaining = steps.filter((st) => !(st.autoDone || state.doneSteps.has(st.id))).length;
-  document.getElementById("roadmap-summary").textContent =
-    remaining === 0 ? `全部 ${steps.length} 步已完成` : `还差 ${remaining} / ${steps.length} 步 · 已完成项自动收起`;
+  document.getElementById("roadmap-summary").textContent = !steps.length
+    ? "请选择目标场景"
+    : remaining === 0 ? `全部 ${steps.length} 步已完成` : `还差 ${remaining} / ${steps.length} 步 · 已完成项自动收起`;
 
   const ol = document.getElementById("roadmap-steps");
   ol.innerHTML = steps.map((st, idx) => {
@@ -401,11 +413,22 @@ function renderAll() {
   };
   const activeScenarios = [...state.selected];
   const group = MacOverseasEngine.sanitizeProxyGroup(state.proxyGroup);
-  document.getElementById("rules-subtitle").textContent = `适配：${proxyNames[state.proxy]} · 分组名：${group}`;
+  const rules = MacOverseasEngine.generateProxyRules(state.proxy, activeScenarios, group);
+  const prompt = buildAIPrompt();
+  const features = SCENARIOS.filter((s) => state.selected.has(s.id) && s.id !== "dev_and_safety");
+  document.getElementById("rules-subtitle").textContent = rules
+    ? `${features.map((s) => s.title).join("、")} · ${proxyNames[state.proxy]} · ${group}`
+    : (activeScenarios.length ? "当前场景无需代理规则" : "请先选择要查看规则的功能");
   const howtoEl = document.getElementById("rules-howto");
-  if (howtoEl) howtoEl.innerHTML = proxyHowTo[state.proxy];
-  document.getElementById("rules-output").textContent = MacOverseasEngine.generateProxyRules(state.proxy, activeScenarios, group);
-  document.getElementById("ai-prompt-output").textContent = buildAIPrompt();
+  howtoEl.hidden = !rules;
+  howtoEl.innerHTML = rules ? proxyHowTo[state.proxy] : "";
+  document.getElementById("rules-output").textContent = rules;
+  document.getElementById("copy-rules-btn").disabled = !rules;
+  document.getElementById("ai-prompt-output").textContent = prompt;
+  document.getElementById("copy-ai-prompt-btn").disabled = !prompt;
+  document.getElementById("do-it-all-ai-btn").disabled = !prompt;
+  document.getElementById("ai-prompt-hint").hidden = !prompt;
+  document.querySelectorAll("#rules pre").forEach((block) => { block.hidden = !block.textContent; });
 
   document.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.onclick = () => copyText(btn.dataset.copy, "已复制命令到剪贴板");
@@ -492,17 +515,19 @@ document.querySelectorAll(".preset-btn").forEach((btn) => {
 
 document.getElementById("copy-rules-btn").addEventListener("click", () => {
   const text = document.getElementById("rules-output").textContent;
-  copyText(text, "已复制可直接粘贴的专属代理规则");
+  if (text) copyText(text, "已复制所选功能的代理规则");
 });
 
 document.getElementById("copy-ai-prompt-btn").addEventListener("click", () => {
-  copyText(buildAIPrompt(), "已复制「一键交给 AI 搞定」提示词，直接发给电脑上的 AI 即可");
+  const text = buildAIPrompt();
+  if (text) copyText(text, "已复制「一键交给 AI 搞定」提示词，直接发给电脑上的 AI 即可");
 });
 
 const doItAllBtn = document.getElementById("do-it-all-ai-btn");
 if (doItAllBtn) {
   doItAllBtn.addEventListener("click", () => {
-    copyText(buildAIPrompt(), "已复制「一键交给 AI 搞定」全流程指令，粘贴给 ChatGPT / Claude / Cursor 即可");
+    const text = buildAIPrompt();
+    if (text) copyText(text, "已复制「一键交给 AI 搞定」全流程指令，粘贴给 ChatGPT / Claude / Cursor 即可");
   });
 }
 

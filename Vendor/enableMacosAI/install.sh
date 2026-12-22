@@ -3,9 +3,10 @@
 # install.sh — RegionSpoof 一键安装器
 # 在国行 Mac(Apple Silicon / macOS 15.1+)上开启完整 Apple 智能(端侧 + PCC 云端)。
 #
-# Modified by MacOverseas (yushu-ing/MacOverseas, 2026-12-16) under Apache-2.0 Section 4(b):
+# Modified by MacOverseas (yushu-ing/MacOverseas, 2026-12-16..2026-12-18) under Apache-2.0 Section 4(b):
 # moved LaunchDaemon loader path to root-only /Library/Application Support/MacOverseas/,
-# added macOS >= 15.1 preflight gate, and hardened AMFI boot-arg detection/removal.
+# added macOS >= 15.1 preflight gate, hardened AMFI boot-arg detection/removal,
+# and surfaced chflags stderr/policy hints on allowlisted unlock-refresh failures.
 #
 # 用法:
 #   sudo ./install.sh             安装 / 升级(默认;重复运行即升级)
@@ -148,7 +149,7 @@ refresh_ai(){
 }
 
 unlock_elig_files(){
-  local f fl unlocked=0 failed=0
+  local f fl chflags_err unlocked=0 failed=0 perm_denied=0
   for f in $ELIG_FILES; do
     [ -e "$f" ] || continue
     if [ -L "$f" ] || [ ! -f "$f" ]; then
@@ -158,10 +159,11 @@ unlock_elig_files(){
     case "$fl" in
       *schg*)
         warn "检测到系统不可变锁 (schg): $f ($fl)"
-        if /usr/bin/chflags noschg "$f" 2>/dev/null; then
+        if chflags_err="$(/usr/bin/chflags noschg "$f" 2>&1)"; then
           unlocked=$((unlocked + 1))
         else
-          err "无法解除 schg 锁（通常受 SIP 保护，需在恢复模式或关闭 SIP 后解除）: $f"
+          chflags_err="$(printf '%s' "$chflags_err" | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)"
+          err "无法解除 schg 锁（通常受 SIP 保护，请在恢复模式检查）: $f${chflags_err:+ ($chflags_err)}"
           failed=1
         fi
         ;;
@@ -170,15 +172,20 @@ unlock_elig_files(){
     case "$fl" in
       *uchg*)
         info "解除旧方案只读锁 (uchg): $f"
-        if /usr/bin/chflags nouchg "$f" 2>/dev/null; then
+        if chflags_err="$(/usr/bin/chflags nouchg "$f" 2>&1)"; then
           unlocked=$((unlocked + 1))
         else
-          err "解除 uchg 锁失败: $f"
+          chflags_err="$(printf '%s' "$chflags_err" | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)"
+          case "$chflags_err" in *Operation\ not\ permitted*) perm_denied=1 ;; esac
+          err "解除 uchg 锁失败: $f${chflags_err:+ ($chflags_err)}"
           failed=1
         fi
         ;;
     esac
   done
+  if [ "$perm_denied" = 1 ]; then
+    warn "系统策略拦截了 chflags（Operation not permitted）：请先核对文件权限与 SIP 状态。若仍被拒绝，请停止操作，在恢复模式检查。"
+  fi
   [ "$failed" = 0 ] || return 1
   local remain; remain="$(elig_locked_files)"
   if [ -n "$remain" ]; then
@@ -356,7 +363,7 @@ preflight(){
   3. 选项(Options)→ 继续 → 选账户 → 输密码
   4. 顶部菜单栏 → 实用工具 → 终端(Terminal)
   5. 输入:  csrutil enable --without kext
-     (如果该系统拒绝这条命令，再用 csrutil disable；前者安全面更小)
+     (如果系统不支持此配置，请停止安装，保留现有 SIP 保护。)
   6. 输入:  reboot
 然后重新运行本脚本。
 EOS
